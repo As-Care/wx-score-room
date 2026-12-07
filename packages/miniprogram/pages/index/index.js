@@ -8,6 +8,7 @@ Page({
     navBarHeight: 44,
     avatarUrl: '',
     nickname: '',
+    activeRoom: null,
     showJoinModal: false,
     roomCodeInput: '',
     inputFocus: false,
@@ -20,6 +21,7 @@ Page({
   },
 
   _submitting: false,
+  _isFirstShow: true,
 
   onLoad: function (options) {
     this.setData({
@@ -34,6 +36,38 @@ Page({
 
   onShow: function () {
     this.fetchSystemConfig();
+    if (this._isFirstShow) {
+      this._isFirstShow = false;
+      return;
+    }
+    if (app.globalData.token) {
+      this.refreshActiveRoom();
+    }
+  },
+
+  refreshActiveRoom: function () {
+    app.request({
+      url: '/api/user/me',
+      method: 'GET',
+      silent: true
+    }).then((user) => {
+      if (!user) return;
+      app.globalData.userInfo = user;
+      wx.setStorageSync('userInfo', user);
+      this.setData({
+        avatarUrl: user.avatar_url || '',
+        nickname: user.nickname || '',
+        activeRoom: user.active_room || null
+      });
+    }).catch(() => {});
+  },
+
+  goToActiveRoom: function () {
+    const room = this.data.activeRoom;
+    if (!room) return;
+    wx.navigateTo({
+      url: `/pages/room/index?room_id=${room.id}&room_code=${room.room_code}&is_owner=${room.is_owner ? 'true' : 'false'}`
+    });
   },
 
   fetchSystemConfig: function () {
@@ -85,7 +119,8 @@ Page({
 
           this.setData({
             avatarUrl: user.avatar_url || '',
-            nickname: user.nickname || ''
+            nickname: user.nickname || '',
+            activeRoom: user.active_room || null
           });
           resolve();
         }).catch(() => {

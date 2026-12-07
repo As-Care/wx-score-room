@@ -12,6 +12,21 @@
       <van-icon name="volume-o" size="16px" color="#e29578" style="margin-right: 12rpx; flex-shrink: 0;" />
       <text class="announcement-text">{{ announcement }}</text>
     </view>
+
+    <!-- 进行中房间快捷恢复横幅（仅在存在进行中房间时展示） -->
+    <view class="active-room-banner flex-row align-center justify-between" wx:if="{{ activeRoom }}" bindtap="goToActiveRoom">
+      <view class="active-room-left flex-row align-center">
+        <view class="live-dot"></view>
+        <view class="flex-column">
+          <text class="active-room-title">进行中房间：{{ activeRoom.room_code }}</text>
+          <text class="active-room-sub">当前 {{ activeRoom.player_count }} 人在房 · 点击快速回到对局</text>
+        </view>
+      </view>
+      <view class="active-room-btn flex-row align-center">
+        <text>回到房间</text>
+        <van-icon name="arrow" size="12px" color="#ffffff" style="margin-left: 4rpx;" />
+      </view>
+    </view>
     
     <!-- 个人信息卡片 (毛玻璃) -->
     <view class="glass-card profile-setup-card">
