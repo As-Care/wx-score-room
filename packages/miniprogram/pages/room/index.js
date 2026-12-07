@@ -126,6 +126,14 @@ Page({
     this.closeWebSocket();
   },
 
+  onPullDownRefresh: function () {
+    if (this.data.roomStatus !== 1 && (this.isDormant || !this.socketTask)) {
+      this.isDormant = false;
+      this.connectWebSocket();
+    }
+    this.forceRefreshData(true);
+  },
+
   onShareAppMessage: function () {
     const isSettled = this.data.roomStatus === 1 || (this.data.roomInfo && this.data.roomInfo.status === 1);
 
@@ -456,9 +464,17 @@ Page({
     });
   },
 
-  // 手动强制同步刷新分数（复用 applyRoomData，修复原先丢 R1/R2 局数标的 Bug）
-  forceRefreshData: function () {
-    if (this.data.isRefreshing || !this.data.roomId) return;
+  // 手动强制同步刷新分数（支持按钮点击与页面下拉刷新）
+  forceRefreshData: function (fromPullDown = false) {
+    const isPullDown = fromPullDown === true;
+    if (!this.data.roomId) {
+      if (isPullDown) wx.stopPullDownRefresh();
+      return;
+    }
+    if (this.data.isRefreshing) {
+      if (isPullDown) wx.stopPullDownRefresh();
+      return;
+    }
     this.setData({ isRefreshing: true });
 
     app.request({
@@ -474,6 +490,10 @@ Page({
     }).catch((err) => {
       this.setData({ isRefreshing: false, isLoadingData: false });
       console.error('手动刷新分数失败', err);
+    }).finally(() => {
+      if (isPullDown) {
+        wx.stopPullDownRefresh();
+      }
     });
   },
 
