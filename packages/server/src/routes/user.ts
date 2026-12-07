@@ -4,12 +4,53 @@ import {
   autoSettleInactiveRooms,
   cleanupExpiredRooms,
   getPublicAssetBase,
-  getSystemConfigs
+  getSystemConfigs,
+  parseTimeoutMinutes
 } from '../services/room';
 import type { AppEnv, UserRow } from '../types';
 import { authenticateUser, dbGetOrCreateUser, fetchOpenId } from '../utils/auth';
-import { roundScore } from '../utils/math';
+import { parsePositiveInt, roundScore } from '../utils/math';
 import { AppError, handleRouteError, jsonErr, jsonOk } from '../utils/response';
+
+type TimeRangeKey = 'all' | 'week' | 'month' | 'year';
+
+function formatSqliteUtc(ms: number): string {
+  const d = new Date(ms);
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(d.getUTCDate()).padStart(2, '0');
+  const hh = String(d.getUTCHours()).padStart(2, '0');
+  const mm = String(d.getUTCMinutes()).padStart(2, '0');
+  const ss = String(d.getUTCSeconds()).padStart(2, '0');
+  return `${y}-${m}-${day} ${hh}:${mm}:${ss}`;
+}
+
+function getRangeCutoffUtc(rawRange?: string): { range: TimeRangeKey; cutoffUtc: string | null } {
+  const range: TimeRangeKey =
+    rawRange === 'week' || rawRange === 'month' || rawRange === 'year' ? rawRange : 'all';
+  if (range === 'all') {
+    return { range, cutoffUtc: null };
+  }
+
+  const CST_OFFSET = 8 * 3600 * 1000;
+  const nowCst = new Date(Date.now() + CST_OFFSET);
+  const y = nowCst.getUTCFullYear();
+  const m = nowCst.getUTCMonth();
+  const day = nowCst.getUTCDate();
+
+  let startCstMs: number;
+  if (range === 'week') {
+    const weekday = nowCst.getUTCDay();
+    const daysSinceMon = (weekday + 6) % 7;
+    startCstMs = Date.UTC(y, m, day - daysSinceMon, 0, 0, 0);
+  } else if (range === 'month') {
+    startCstMs = Date.UTC(y, m, 1, 0, 0, 0);
+  } else {
+    startCstMs = Date.UTC(y, 0, 1, 0, 0, 0);
+  }
+
+  return { range, cutoffUtc: formatSqliteUtc(startCstMs - CST_OFFSET) };
+}
 
 const ALLOWED_IMAGE_MIME = new Set([
   'image/jpeg',
@@ -56,6 +97,9 @@ userRoutes.get('/api/user/me', async (c) => {
       c.executionCtx.waitUntil(cleanupExpiredRooms(c.env.DB).catch((e) => console.error('被动清理过期房间失败', e)));
     }
 
+    const configs = await getSystemConfigs(c.env.DB);
+    const { singleExpireMinutes } = parseTimeoutMinutes(configs);
+
     const activeRoom = await c.env.DB
       .prepare(
         `SELECT r.id, r.room_code, r.owner_id,
@@ -65,13 +109,13 @@ userRoutes.get('/api/user/me', async (c) => {
          WHERE ru.user_id = ?
            AND r.status = 0
            AND NOT (
-             r.created_at < datetime('now', '-30 minutes')
+             r.created_at < datetime('now', ?)
              AND (SELECT COUNT(1) FROM room_users ru3 WHERE ru3.room_id = r.id) <= 1
            )
          ORDER BY r.id DESC
          LIMIT 1`
       )
-      .bind(user.id)
+      .bind(user.id, `-${singleExpireMinutes} minutes`)
       .first<{ id: number; room_code: string; owner_id: number; player_count: number }>();
 
     return jsonOk({
@@ -218,6 +262,13 @@ userRoutes.get('/api/user/history', async (c) => {
     const page = Math.max(1, parseInt(c.req.query('page') || '1', 10) || 1);
     const limit = Math.min(50, Math.max(1, parseInt(c.req.query('limit') || '20', 10) || 20));
     const offset = (page - 1) * limit;
+    const { range, cutoffUtc } = getRangeCutoffUtc(c.req.query('range'));
+
+    const configs = await getSystemConfigs(c.env.DB);
+    const { singleExpireMinutes } = parseTimeoutMinutes(configs);
+
+    const rangeSql = cutoffUtc ? 'AND r.created_at >= ?' : '';
+    const rangeBind = cutoffUtc ? [cutoffUtc] : [];
 
     const [history, friends, summary] = await Promise.all([
       c.env.DB
@@ -237,6 +288,7 @@ userRoutes.get('/api/user/history', async (c) => {
            JOIN rooms r ON ru.room_id = r.id
            JOIN users u ON r.owner_id = u.id
            WHERE ru.user_id = ?
+             ${rangeSql}
              AND (
                (r.status = 0)
                OR
@@ -247,10 +299,10 @@ userRoutes.get('/api/user/history', async (c) => {
            ORDER BY r.created_at DESC
            LIMIT ? OFFSET ?`
         )
-        .bind(user.id, limit, offset)
+        .bind(user.id, ...rangeBind, limit, offset)
         .all<any>(),
 
-      // 共同对局战友榜：与历史总积分保持一致，仅统计已结束且产生有效记分的多人房间
+      // 共同对局战友榜：仅统计已结束且产生有效记分的多人房间，排除系统账号与房内临时虚拟牌友
       c.env.DB
         .prepare(
           `SELECT fu.user_id as friend_id, u.nickname, u.avatar_url,
@@ -263,13 +315,15 @@ userRoutes.get('/api/user/history', async (c) => {
            WHERE ru.user_id = ?
              AND fu.user_id != ?
              AND fu.user_id > 0
+             AND COALESCE(u.is_guest, 0) = 0
              AND r.status = 1
+             ${rangeSql}
              AND EXISTS (SELECT 1 FROM transactions t WHERE t.room_id = r.id AND t.is_undone = 0)
              AND (SELECT COUNT(1) FROM room_users ru3 WHERE ru3.room_id = r.id) > 1
            GROUP BY fu.user_id, u.nickname, u.avatar_url
            ORDER BY play_count DESC`
         )
-        .bind(user.id, user.id)
+        .bind(user.id, user.id, ...rangeBind)
         .all<any>(),
 
       c.env.DB
@@ -282,10 +336,11 @@ userRoutes.get('/api/user/history', async (c) => {
            JOIN rooms r ON ru.room_id = r.id
            WHERE ru.user_id = ?
              AND r.status = 1
+             ${rangeSql}
              AND EXISTS (SELECT 1 FROM transactions t WHERE t.room_id = r.id AND t.is_undone = 0)
              AND (SELECT COUNT(1) FROM room_users ru3 WHERE ru3.room_id = r.id) > 1`
         )
-        .bind(user.id)
+        .bind(user.id, ...rangeBind)
         .first<any>()
     ]);
 
@@ -300,7 +355,7 @@ userRoutes.get('/api/user/history', async (c) => {
             age = Math.floor((Date.now() - createdAt.getTime()) / (1000 * 60));
           }
         }
-        expireMinutes = Math.max(0, 30 - age);
+        expireMinutes = Math.max(0, singleExpireMinutes - age);
       }
       return {
         ...r,
@@ -317,6 +372,7 @@ userRoutes.get('/api/user/history', async (c) => {
     }));
 
     return jsonOk({
+      range,
       history: historyWithExpire,
       friends: formattedFriends,
       summary: {
@@ -328,6 +384,118 @@ userRoutes.get('/api/user/history', async (c) => {
     });
   } catch (err) {
     return handleRouteError(err, '获取战绩历史失败');
+  }
+});
+
+// 6.5 战友交手详情查询（支持时间筛选）
+userRoutes.get('/api/user/friend-detail', async (c) => {
+  try {
+    await ensureSchema(c.env.DB);
+    const user = await authenticateUser(c.req.raw, c.env.DB);
+
+    const friendId = parsePositiveInt(c.req.query('friend_id'));
+    if (!friendId || friendId === user.id) {
+      return jsonErr(400, '无效的战友参数');
+    }
+
+    const { range, cutoffUtc } = getRangeCutoffUtc(c.req.query('range'));
+    const rangeSql = cutoffUtc ? 'AND r.created_at >= ?' : '';
+    const rangeBind = cutoffUtc ? [cutoffUtc] : [];
+
+    const friend = await c.env.DB
+      .prepare('SELECT id, nickname, avatar_url FROM users WHERE id = ? AND id > 0')
+      .bind(friendId)
+      .first<{ id: number; nickname: string; avatar_url: string | null }>();
+
+    if (!friend) {
+      return jsonErr(404, '未找到该战友信息');
+    }
+
+    const [coRoomsRes, directRes] = await Promise.all([
+      c.env.DB
+        .prepare(
+          `SELECT r.id as room_id, r.room_code, r.created_at, r.status as room_status,
+                  ROUND(ru_me.score, 2) as my_score,
+                  ROUND(ru_fr.score, 2) as friend_score,
+                  u_owner.nickname as owner_nickname,
+                  (SELECT COUNT(1) FROM room_users ru_cnt WHERE ru_cnt.room_id = r.id) as player_count
+           FROM room_users ru_me
+           JOIN room_users ru_fr ON ru_me.room_id = ru_fr.room_id
+           JOIN rooms r ON ru_me.room_id = r.id
+           LEFT JOIN users u_owner ON r.owner_id = u_owner.id
+           WHERE ru_me.user_id = ?
+             AND ru_fr.user_id = ?
+             AND r.status = 1
+             ${rangeSql}
+             AND EXISTS (SELECT 1 FROM transactions t WHERE t.room_id = r.id AND t.is_undone = 0)
+             AND (SELECT COUNT(1) FROM room_users ru3 WHERE ru3.room_id = r.id) > 1
+           ORDER BY r.created_at DESC
+           LIMIT 50`
+        )
+        .bind(user.id, friendId, ...rangeBind)
+        .all<any>(),
+
+      c.env.DB
+        .prepare(
+          `SELECT
+             ROUND(COALESCE(SUM(CASE WHEN t.from_user_id = ? AND t.to_user_id = ? THEN t.amount ELSE 0 END), 0), 2) as direct_given,
+             ROUND(COALESCE(SUM(CASE WHEN t.from_user_id = ? AND t.to_user_id = ? THEN t.amount ELSE 0 END), 0), 2) as direct_received
+           FROM transactions t
+           JOIN rooms r ON t.room_id = r.id
+           WHERE t.is_undone = 0
+             AND r.status = 1
+             ${rangeSql}
+             AND ((t.from_user_id = ? AND t.to_user_id = ?) OR (t.from_user_id = ? AND t.to_user_id = ?))`
+        )
+        .bind(user.id, friendId, friendId, user.id, ...rangeBind, user.id, friendId, friendId, user.id)
+        .first<{ direct_given: number; direct_received: number }>()
+    ]);
+
+    const rooms = (coRoomsRes.results || []).map((r: any) => ({
+      ...r,
+      my_score: roundScore(r.my_score),
+      friend_score: roundScore(r.friend_score)
+    }));
+
+    let myWins = 0;
+    let myLosses = 0;
+    let myNetScore = 0;
+    let friendNetScore = 0;
+    let myBeatFriendCount = 0;
+
+    for (const r of rooms) {
+      if (r.my_score > 0) myWins++;
+      if (r.my_score < 0) myLosses++;
+      if (r.my_score > r.friend_score) myBeatFriendCount++;
+      myNetScore = roundScore(myNetScore + r.my_score);
+      friendNetScore = roundScore(friendNetScore + r.friend_score);
+    }
+
+    const coGames = rooms.length;
+    const myWinRate = coGames > 0 ? Math.round((myWins / coGames) * 100) : 0;
+    const directGiven = roundScore(directRes?.direct_given);
+    const directReceived = roundScore(directRes?.direct_received);
+    const directNet = roundScore(directReceived - directGiven);
+
+    return jsonOk({
+      range,
+      friend,
+      summary: {
+        co_games: coGames,
+        my_wins: myWins,
+        my_losses: myLosses,
+        my_win_rate: myWinRate,
+        my_net_score: myNetScore,
+        friend_net_score: friendNetScore,
+        my_beat_friend_count: myBeatFriendCount,
+        direct_given: directGiven,
+        direct_received: directReceived,
+        direct_net: directNet
+      },
+      rooms
+    });
+  } catch (err) {
+    return handleRouteError(err, '获取战友交手详情失败');
   }
 });
 

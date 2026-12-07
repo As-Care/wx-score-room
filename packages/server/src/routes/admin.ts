@@ -1,6 +1,12 @@
 import { Hono } from 'hono';
 import { ensureSchema } from '../db/schema';
-import { broadcastRoomUpdate, cleanupExpiredRooms, getSystemConfigs } from '../services/room';
+import {
+  broadcastRoomUpdate,
+  cleanupExpiredRooms,
+  deleteRoomCascade,
+  fetchRoomFullState,
+  getSystemConfigs
+} from '../services/room';
 import type { AppEnv } from '../types';
 import { authenticateAdmin, issueAdminToken, verifyAdminLogin } from '../utils/auth';
 import { parsePositiveInt, roundScore } from '../utils/math';
@@ -47,12 +53,12 @@ adminRoutes.get('/api/admin/dashboard', async (c) => {
       roomTrend,
       txTrend
     ] = await Promise.all([
-      c.env.DB.prepare('SELECT COUNT(1) as total FROM users WHERE id > 0').first<{ total: number }>(),
+      c.env.DB.prepare('SELECT COUNT(1) as total FROM users WHERE id > 0 AND COALESCE(is_guest, 0) = 0').first<{ total: number }>(),
       c.env.DB.prepare('SELECT COUNT(1) as total FROM rooms WHERE status = 0').first<{ total: number }>(),
       c.env.DB.prepare('SELECT COUNT(1) as total FROM rooms').first<{ total: number }>(),
       c.env.DB.prepare('SELECT COUNT(1) as total FROM transactions WHERE is_undone = 0').first<{ total: number }>(),
       c.env.DB
-        .prepare("SELECT COUNT(1) as total FROM users WHERE id > 0 AND date(created_at, '+8 hours') = date('now', '+8 hours')")
+        .prepare("SELECT COUNT(1) as total FROM users WHERE id > 0 AND COALESCE(is_guest, 0) = 0 AND date(created_at, '+8 hours') = date('now', '+8 hours')")
         .first<{ total: number }>(),
       c.env.DB
         .prepare("SELECT COUNT(1) as total FROM rooms WHERE date(created_at, '+8 hours') = date('now', '+8 hours')")
@@ -219,6 +225,32 @@ adminRoutes.post('/api/admin/config', async (c) => {
       );
     }
 
+    if (body.single_room_expire_minutes !== undefined) {
+      const num = parseInt(String(body.single_room_expire_minutes), 10);
+      if (!Number.isInteger(num) || num < 5 || num > 1440) {
+        return jsonErr(400, '单人空房超时清理时间需在 5 ~ 1440 分钟之间');
+      }
+      const val = String(num);
+      statements.push(
+        c.env.DB
+          .prepare('INSERT INTO system_configs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = ?')
+          .bind('single_room_expire_minutes', val, val)
+      );
+    }
+
+    if (body.multi_room_auto_settle_minutes !== undefined) {
+      const num = parseInt(String(body.multi_room_auto_settle_minutes), 10);
+      if (!Number.isInteger(num) || num < 10 || num > 1440) {
+        return jsonErr(400, '多人无活动自动结算/清理时间需在 10 ~ 1440 分钟之间');
+      }
+      const val = String(num);
+      statements.push(
+        c.env.DB
+          .prepare('INSERT INTO system_configs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = ?')
+          .bind('multi_room_auto_settle_minutes', val, val)
+      );
+    }
+
     if (statements.length > 0) {
       await c.env.DB.batch(statements);
     }
@@ -342,7 +374,43 @@ adminRoutes.post('/api/admin/room/settle', async (c) => {
   }
 });
 
-// 9. 房间流水详情
+// 9. 房间详情（含房间基础信息、玩家积分榜与流水明细）
+adminRoutes.get('/api/admin/room/detail', async (c) => {
+  try {
+    await authenticateAdmin(c.req.raw, c.env);
+    await ensureSchema(c.env.DB);
+
+    const roomId = parsePositiveInt(c.req.query('room_id'));
+    if (!roomId) {
+      return jsonErr(400, '缺失房间ID');
+    }
+
+    const fullState = await fetchRoomFullState(c.env.DB, roomId);
+    if (!fullState) {
+      return jsonErr(404, '房间不存在');
+    }
+
+    const owner = await c.env.DB
+      .prepare('SELECT nickname FROM users WHERE id = ?')
+      .bind(fullState.room.owner_id)
+      .first<{ nickname: string }>();
+
+    const sortedPlayers = [...fullState.players].sort((a, b) => b.score - a.score);
+
+    return jsonOk({
+      room: {
+        ...fullState.room,
+        owner_nickname: owner?.nickname || '未知用户'
+      },
+      players: sortedPlayers,
+      transactions: fullState.transactions
+    });
+  } catch (err) {
+    return handleRouteError(err, '获取房间详情失败');
+  }
+});
+
+// 9.1 房间流水详情（保留兼容旧接口）
 adminRoutes.get('/api/admin/room/transactions', async (c) => {
   try {
     await authenticateAdmin(c.req.raw, c.env);
@@ -402,11 +470,7 @@ adminRoutes.delete('/api/admin/room', async (c) => {
       return jsonErr(400, '进行中且多于一人的房间不可删除，请先强制结算');
     }
 
-    await c.env.DB.batch([
-      c.env.DB.prepare('DELETE FROM transactions WHERE room_id = ?').bind(roomId),
-      c.env.DB.prepare('DELETE FROM room_users WHERE room_id = ?').bind(roomId),
-      c.env.DB.prepare('DELETE FROM rooms WHERE id = ?').bind(roomId)
-    ]);
+    await deleteRoomCascade(c.env.DB, roomId);
 
     return jsonOk({ success: true });
   } catch (err) {
@@ -469,7 +533,7 @@ adminRoutes.get('/api/admin/users', async (c) => {
 
     const [countRes, listRes] = await Promise.all([
       c.env.DB
-        .prepare('SELECT COUNT(1) as total FROM users WHERE id > 0 AND nickname LIKE ?')
+        .prepare('SELECT COUNT(1) as total FROM users WHERE id > 0 AND COALESCE(is_guest, 0) = 0 AND nickname LIKE ?')
         .bind(nicknamePattern)
         .first<{ total: number }>(),
       c.env.DB
@@ -480,7 +544,7 @@ adminRoutes.get('/api/admin/users', async (c) => {
                   (SELECT COUNT(1) FROM room_users ru JOIN rooms r ON ru.room_id = r.id WHERE ru.user_id = u.id AND ru.score < 0 AND ${validSettledFilter}) as lost_games,
                   (SELECT ROUND(COALESCE(SUM(ru.score), 0), 2) FROM room_users ru JOIN rooms r ON ru.room_id = r.id WHERE ru.user_id = u.id AND ${validSettledFilter}) as total_score
            FROM users u
-           WHERE u.id > 0 AND u.nickname LIKE ?
+           WHERE u.id > 0 AND COALESCE(u.is_guest, 0) = 0 AND u.nickname LIKE ?
            ORDER BY ${orderBySql}
            LIMIT ? OFFSET ?`
         )

@@ -120,7 +120,9 @@ export async function authenticateUser(request: Request, db: D1Database): Promis
   }
 
   const user = await db
-    .prepare('SELECT id, openid, nickname, avatar_url, created_at, status FROM users WHERE openid = ? AND id > 0')
+    .prepare(
+      'SELECT id, openid, nickname, avatar_url, created_at, status, COALESCE(is_guest, 0) as is_guest FROM users WHERE openid = ? AND id > 0 AND COALESCE(is_guest, 0) = 0'
+    )
     .bind(token)
     .first<UserRow>();
 

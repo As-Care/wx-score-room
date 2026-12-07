@@ -20,6 +20,7 @@ export interface UserRow {
   nickname: string;
   avatar_url: string | null;
   status?: number;
+  is_guest?: number;
   created_at: string;
 }
 
@@ -41,6 +42,8 @@ export interface RoomPlayerRow {
   nickname: string;
   avatar_url: string | null;
   score: number;
+  is_guest?: number;
+  has_tx?: number;
 }
 
 export interface TransactionRow {

@@ -65,13 +65,17 @@
 
     <!-- 邀请与分享按钮栏 -->
     <view class="room-action-bar flex-row justify-between" wx:if="{{roomInfo.status !== 1}}">
-      <button class="action-btn flex-center btn-blue-shadow" open-type="share">
-        <van-icon name="share-o" size="16px" style="margin-right: 10rpx;" />
-        <text>邀请微信好友</text>
+      <button class="action-btn flex-center btn-blue-shadow {{isOwner ? 'action-btn-compact' : ''}}" open-type="share">
+        <van-icon name="share-o" size="15px" style="margin-right: 6rpx;" />
+        <text>{{isOwner ? '邀请好友' : '邀请微信好友'}}</text>
       </button>
-      <view class="action-btn flex-center btn-green-shadow" bindtap="showQRCodePopup">
-        <van-icon name="qr" size="16px" style="margin-right: 10rpx;" />
-        <text>出示房间码</text>
+      <view class="action-btn flex-center btn-green-shadow {{isOwner ? 'action-btn-compact' : ''}}" bindtap="showQRCodePopup">
+        <van-icon name="qr" size="15px" style="margin-right: 6rpx;" />
+        <text>{{isOwner ? '房间码' : '出示房间码'}}</text>
+      </view>
+      <view class="action-btn flex-center btn-purple-shadow action-btn-compact" wx:if="{{isOwner}}" bindtap="showAddGuestPopup">
+        <van-icon name="add-o" size="15px" style="margin-right: 6rpx;" />
+        <text>虚拟牌友</text>
       </view>
     </view>
 
@@ -83,13 +87,16 @@
           <text>房间玩家 ({{players.length}}人)</text>
         </view>
         <view class="section-right flex-row align-center" wx:if="{{roomInfo.status !== 1}}">
-          <text class="section-tip" style="margin-right: 12rpx;">💡 点击头像可记账</text>
+          <view class="manage-action flex-row align-center" bindtap="showMemberPopup">
+            <van-icon name="{{isOwner ? 'setting-o' : 'manager-o'}}" size="12px" color="#0096c7" style="margin-right: 4rpx;" />
+            <text class="manage-text">{{isOwner ? '管理' : '成员'}}</text>
+          </view>
           <!-- 手动刷新按钮 (带旋转图标动效) -->
           <view class="refresh-action flex-row align-center" bindtap="forceRefreshData">
             <view class="refresh-icon-container {{isRefreshing ? 'spinning' : ''}}">
               <van-icon name="replay" size="12px" color="#0b9b77" />
             </view>
-            <text class="refresh-text">刷新记账</text>
+            <text class="refresh-text">刷新</text>
           </view>
         </view>
         <view class="section-right flex-row align-center" wx:else>
@@ -112,16 +119,17 @@
             bindtap="onPlayerTap" 
             data-user="{{item}}"
           >
-            <!-- 在线状态指示小圆点 (仅在对局未结束且不是本人时展示) -->
-            <view class="status-dot {{helper.isOnline(onlineUserIds, item.user_id) ? 'online' : 'offline'}}" wx:if="{{roomInfo.status !== 1 && item.user_id !== myUserId}}"></view>
+            <!-- 在线状态指示小圆点 (仅在对局未结束、不是本人且不是虚拟游客时展示) -->
+            <view class="status-dot {{helper.isOnline(onlineUserIds, item.user_id) ? 'online' : 'offline'}}" wx:if="{{roomInfo.status !== 1 && item.user_id !== myUserId && item.is_guest !== 1}}"></view>
 
-            <!-- 头像区域（包含“👑 我” / “我” / “👑 房主”标识） -->
+            <!-- 头像区域（包含“👑 我” / “我” / “👑 房主” / “游客”标识） -->
             <view class="player-avatar-container">
               <view class="me-badge" wx:if="{{item.user_id === myUserId}}">{{item.user_id === roomInfo.owner_id ? '👑 我' : '我'}}</view>
               <view class="owner-badge" wx:elif="{{item.user_id === roomInfo.owner_id}}">👑 房主</view>
-              <view class="player-avatar-box flex-center {{ (roomInfo.status !== 1 && item.user_id !== myUserId) ? (helper.isOnline(onlineUserIds, item.user_id) ? 'avatar-online' : 'avatar-offline') : '' }}">
+              <view class="guest-badge" wx:elif="{{item.is_guest === 1}}">游客</view>
+              <view class="player-avatar-box flex-center {{ item.is_guest === 1 ? 'avatar-guest' : ((roomInfo.status !== 1 && item.user_id !== myUserId) ? (helper.isOnline(onlineUserIds, item.user_id) ? 'avatar-online' : 'avatar-offline') : '') }}">
                 <image class="player-avatar" src="{{item.avatar_url}}" mode="aspectFill" wx:if="{{item.avatar_url}}"></image>
-                <view class="player-avatar-text flex-center" wx:else>
+                <view class="player-avatar-text flex-center {{item.is_guest === 1 ? 'guest-avatar-text' : ''}}" wx:else>
                   {{item.nickname[0] || '?'}}
                 </view>
               </view>
@@ -299,9 +307,58 @@
     custom-style="padding-bottom: {{keyboardHeight > 0 ? keyboardHeight + 'px' : '40rpx'}}; border-radius: 40rpx 40rpx 0 0; transition: padding-bottom 0.12s ease-out;"
   >
     <view class="score-popup-content flex-column" style="padding: 40rpx;">
-      <!-- 根据是给自己交茶水还是给别人记分，自适应显示标题 -->
-      <view class="popup-title" style="margin-bottom: {{isPureTea ? '8rpx' : '30rpx'}};">
-        {{isPureTea ? '🍵 缴纳茶水费' : '✏️ 给【' + selectedPlayer.nickname + '】记账'}}
+      <!-- 根据记分模式自适应显示标题 -->
+      <view class="popup-title" style="margin-bottom: {{isPureTea ? '8rpx' : '20rpx'}};">
+        <block wx:if="{{isPureTea}}">🍵 缴纳茶水费</block>
+        <block wx:elif="{{scoreMode === 'guest_pay_out'}}">✏️ 代【{{selectedPlayer.nickname}}】出分</block>
+        <block wx:elif="{{selectedPayerId !== myUserId}}">✏️ 代【{{selectedPayerName}}】给【{{selectedPlayer.nickname}}】记账</block>
+        <block wx:else>✏️ 给【{{selectedPlayer.nickname}}】记账</block>
+      </view>
+
+      <!-- 房主点击虚拟牌友时：可在“给TA记分”与“代TA出分”之间一键切换 -->
+      <view class="proxy-mode-tabs flex-row" wx:if="{{!isPureTea && isOwner && selectedPlayer && selectedPlayer.is_guest === 1}}">
+        <view class="proxy-mode-tab {{scoreMode === 'pay_to_target' ? 'active' : ''}}" bindtap="switchScoreMode" data-mode="pay_to_target">
+          给 TA 记分
+        </view>
+        <view class="proxy-mode-tab {{scoreMode === 'guest_pay_out' ? 'active' : ''}}" bindtap="switchScoreMode" data-mode="guest_pay_out">
+          代 TA 出分
+        </view>
+      </view>
+
+      <!-- 房主存在虚拟牌友时，在普通记分模式下可选择由“我”或“某位虚拟牌友”作为出分方 -->
+      <view class="proxy-selector-box" wx:if="{{!isPureTea && isOwner && scoreMode === 'pay_to_target' && payers.length > 1}}">
+        <text class="proxy-selector-label">出分方：</text>
+        <scroll-view scroll-x="true" class="proxy-chip-scroll" enhanced show-scrollbar="{{false}}">
+          <view class="proxy-chip-row flex-row">
+            <view
+              class="proxy-chip {{selectedPayerId === item.user_id ? 'active' : ''}}"
+              wx:for="{{payers}}"
+              wx:key="user_id"
+              bindtap="onSelectPayer"
+              data-id="{{item.user_id}}"
+            >
+              {{item.nickname}}
+            </view>
+          </view>
+        </scroll-view>
+      </view>
+
+      <!-- 代虚拟牌友出分模式：选择得分方（其他玩家或茶水金库） -->
+      <view class="proxy-selector-box" wx:if="{{!isPureTea && isOwner && scoreMode === 'guest_pay_out'}}">
+        <text class="proxy-selector-label">得分方：</text>
+        <scroll-view scroll-x="true" class="proxy-chip-scroll" enhanced show-scrollbar="{{false}}">
+          <view class="proxy-chip-row flex-row">
+            <view
+              class="proxy-chip {{proxyRecipientId === item.user_id ? 'active' : ''}}"
+              wx:for="{{proxyRecipients}}"
+              wx:key="user_id"
+              bindtap="onSelectProxyRecipient"
+              data-id="{{item.user_id}}"
+            >
+              {{item.nickname}}
+            </view>
+          </view>
+        </scroll-view>
       </view>
       
       <!-- 如果是交茶水，将“我的分数”展示在标题下方 -->
@@ -358,8 +415,8 @@
         focus="{{ scoreFieldFocus }}"
       />
 
-      <!-- 茶水开关 (仅在普通给别人记分，且没扣满时显示；纯交茶水时不显示) -->
-      <view class="tea-switch-row justify-between align-center" wx:if="{{!isPureTea && roomInfo.tea_money_per_tx > 0 && roomInfo.accumulated_tea_money < roomInfo.total_tea_money}}">
+      <!-- 茶水开关 (仅在普通给别人记分、且目标不是茶水金库且没扣满时显示) -->
+      <view class="tea-switch-row justify-between align-center" wx:if="{{!isPureTea && !(scoreMode === 'guest_pay_out' && proxyRecipientId === 0) && roomInfo.tea_money_per_tx > 0 && roomInfo.accumulated_tea_money < roomInfo.total_tea_money}}">
         <view class="flex-column">
           <text class="switch-title">是否扣除茶水费</text>
           <text class="switch-desc">开启将从此笔分值中扣除 {{roomInfo.tea_money_per_tx}}{{roomInfo.tea_mode === 1 ? '%' : ' 分'}}计入茶水</text>
@@ -368,7 +425,7 @@
       </view>
 
       <!-- 实时茶水扣除与实得预览 -->
-      <view class="tea-preview-banner flex-row align-center" wx:if="{{!isPureTea && deductTeaChecked && previewTeaDeducted > 0}}">
+      <view class="tea-preview-banner flex-row align-center" wx:if="{{!isPureTea && !(scoreMode === 'guest_pay_out' && proxyRecipientId === 0) && deductTeaChecked && previewTeaDeducted > 0}}">
         <text class="tea-preview-text">💡 预计扣茶水 {{previewTeaDeducted}} 分，对方实得 {{previewActualReceive}} 分</text>
       </view>
 
@@ -377,9 +434,108 @@
           <van-button custom-class="btn-outline" block bindtap="onCloseScorePopup">取消</van-button>
         </view>
         <view style="width: 48%;">
-          <van-button custom-class="btn-green" block disabled="{{!selectedPayerId || !inputScore}}" bindtap="submitScore">
-            {{isPureTea ? '确认缴纳' : '确认记账'}}
+          <van-button custom-class="btn-green" block disabled="{{!selectedPayerId || !inputScore || (scoreMode === 'guest_pay_out' && proxyRecipientId === null)}}" bindtap="submitScore">
+            {{(isPureTea || (scoreMode === 'guest_pay_out' && proxyRecipientId === 0)) ? '确认缴纳' : '确认记账'}}
           </van-button>
+        </view>
+      </view>
+    </view>
+  </van-popup>
+
+  <!-- 弹窗 5：房主添加虚拟/游客牌友弹窗 -->
+  <van-popup
+    show="{{ showAddGuestModal }}"
+    round
+    position="bottom"
+    bind:close="onCloseAddGuestPopup"
+    custom-style="padding-bottom: {{keyboardHeight > 0 ? keyboardHeight + 'px' : '40rpx'}}; border-radius: 40rpx 40rpx 0 0; transition: padding-bottom 0.12s ease-out;"
+  >
+    <view class="guest-popup-content flex-column" style="padding: 40rpx;">
+      <text class="popup-title" style="margin-bottom: 10rpx;">🎭 添加虚拟牌友</text>
+      <text class="guest-popup-desc">适合未扫码或不便操作手机的牌友，加入后由房主代为记分并参与排名与极简结算。</text>
+
+      <van-field
+        label="牌友昵称"
+        placeholder="例如：老王、三叔"
+        value="{{inputGuestNickname}}"
+        maxlength="{{16}}"
+        bind:change="onGuestNicknameChange"
+        input-align="right"
+        adjust-position="{{false}}"
+        bind:focus="onInputFocus"
+        bind:blur="onInputBlur"
+      />
+
+      <view class="popup-actions flex-row justify-between" style="margin-top: 40rpx; width: 100%;">
+        <view style="width: 48%;">
+          <van-button custom-class="btn-outline" block bindtap="onCloseAddGuestPopup">取消</van-button>
+        </view>
+        <view style="width: 48%;">
+          <van-button custom-class="btn-green" block disabled="{{!inputGuestNickname}}" bindtap="submitAddGuest">确认添加</van-button>
+        </view>
+      </view>
+    </view>
+  </van-popup>
+
+  <!-- 弹窗 6：房内成员管理弹窗（退房 / 移出 / 转让房主 / 虚拟牌友代记快捷入口） -->
+  <van-popup
+    show="{{ showMemberModal }}"
+    round
+    closeable
+    position="bottom"
+    bind:close="onCloseMemberPopup"
+    custom-style="border-radius: 40rpx 40rpx 0 0; max-height: 75vh;"
+  >
+    <view class="member-popup-content flex-column" style="padding: 40rpx 36rpx 46rpx;">
+      <text class="popup-title" style="margin-bottom: 8rpx;">👥 {{isOwner ? '房内成员管理' : '房间成员列表'}}</text>
+      <text class="member-popup-sub">{{isOwner ? '可移出未产生流水的成员、转让房主，或直接代虚拟牌友出分' : '未产生记分流水时可自行退出当前房间'}}</text>
+
+      <scroll-view scroll-y="true" class="member-list-scroll">
+        <view class="member-row flex-row align-center justify-between" wx:for="{{players}}" wx:key="user_id">
+          <view class="member-left flex-row align-center" style="flex: 1; min-width: 0;">
+            <view class="member-avatar-box flex-center {{item.is_guest === 1 ? 'avatar-guest' : ''}}">
+              <image class="player-avatar" src="{{item.avatar_url}}" mode="aspectFill" wx:if="{{item.avatar_url}}"></image>
+              <view class="player-avatar-text flex-center {{item.is_guest === 1 ? 'guest-avatar-text' : ''}}" wx:else>{{item.nickname[0] || '?'}}</view>
+            </view>
+            <view class="flex-column" style="min-width: 0; flex: 1;">
+              <view class="flex-row align-center">
+                <text class="member-name ellipsis">{{item.nickname}}</text>
+                <text class="member-tag tag-owner" wx:if="{{item.user_id === roomInfo.owner_id}}">房主</text>
+                <text class="member-tag tag-me" wx:if="{{item.user_id === myUserId}}">我</text>
+                <text class="member-tag tag-guest" wx:if="{{item.is_guest === 1}}">游客</text>
+              </view>
+              <text class="member-score-sub">当前积分：{{item.score > 0 ? '+' + item.score : item.score}} 分</text>
+            </view>
+          </view>
+
+          <!-- 房主操作区 -->
+          <view class="member-actions flex-row align-center" wx:if="{{isOwner}}">
+            <text class="member-muted-tip" wx:if="{{item.user_id === myUserId}}">本人</text>
+            <block wx:else>
+              <view class="member-mini-btn btn-proxy" wx:if="{{item.is_guest === 1}}" bindtap="onOpenGuestProxyScore" data-user="{{item}}">代出分</view>
+              <view class="member-mini-btn btn-transfer" wx:else bindtap="onTransferOwner" data-user="{{item}}">转房主</view>
+
+              <view class="member-mini-btn btn-kick" wx:if="{{item.has_tx === 0 && item.score === 0}}" bindtap="onKickMember" data-user="{{item}}">移出</view>
+              <text class="member-muted-tip" wx:else>有流水</text>
+            </block>
+          </view>
+        </view>
+      </scroll-view>
+
+      <!-- 非房主底部退房操作区 -->
+      <view class="member-leave-footer" wx:if="{{!isOwner}}">
+        <van-button
+          wx:if="{{myCanLeave}}"
+          type="danger"
+          plain
+          block
+          round
+          bindtap="onLeaveRoom"
+        >
+          退出当前房间
+        </van-button>
+        <view class="leave-disabled-tip flex-center" wx:else>
+          <text>您在本房已产生记分流水，暂不可退出房间</text>
         </view>
       </view>
     </view>

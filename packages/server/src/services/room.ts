@@ -12,12 +12,42 @@ export interface SystemConfigMap {
   announcement: string;
   max_active_rooms: string;
   maintenance_mode: string;
+  single_room_expire_minutes: string;
+  multi_room_auto_settle_minutes: string;
 }
 
 export const DEFAULT_ASSET_BASE = 'https://score-room.carelife.top';
+export const DEFAULT_SINGLE_ROOM_EXPIRE_MINUTES = 30;
+export const DEFAULT_MULTI_ROOM_AUTO_SETTLE_MINUTES = 60;
 
 export function getPublicAssetBase(env: Bindings): string {
   return (env.PUBLIC_ASSET_BASE || DEFAULT_ASSET_BASE).replace(/\/$/, '');
+}
+
+/**
+ * 解析房间自动化超时配置（带安全上下限兜底）
+ */
+export function parseTimeoutMinutes(configs: SystemConfigMap): {
+  singleExpireMinutes: number;
+  multiAutoSettleMinutes: number;
+} {
+  const rawSingle = parseInt(configs.single_room_expire_minutes || String(DEFAULT_SINGLE_ROOM_EXPIRE_MINUTES), 10);
+  const rawMulti = parseInt(
+    configs.multi_room_auto_settle_minutes || String(DEFAULT_MULTI_ROOM_AUTO_SETTLE_MINUTES),
+    10
+  );
+
+  const singleExpireMinutes =
+    Number.isInteger(rawSingle) && rawSingle >= 5 && rawSingle <= 1440
+      ? rawSingle
+      : DEFAULT_SINGLE_ROOM_EXPIRE_MINUTES;
+
+  const multiAutoSettleMinutes =
+    Number.isInteger(rawMulti) && rawMulti >= 10 && rawMulti <= 1440
+      ? rawMulti
+      : DEFAULT_MULTI_ROOM_AUTO_SETTLE_MINUTES;
+
+  return { singleExpireMinutes, multiAutoSettleMinutes };
 }
 
 /**
@@ -28,15 +58,37 @@ export async function getSystemConfigs(db: D1Database): Promise<SystemConfigMap>
   const configs: SystemConfigMap = {
     announcement: '',
     max_active_rooms: '5',
-    maintenance_mode: '0'
+    maintenance_mode: '0',
+    single_room_expire_minutes: String(DEFAULT_SINGLE_ROOM_EXPIRE_MINUTES),
+    multi_room_auto_settle_minutes: String(DEFAULT_MULTI_ROOM_AUTO_SETTLE_MINUTES)
   };
 
   for (const row of res.results || []) {
-    if (row.key === 'announcement' || row.key === 'max_active_rooms' || row.key === 'maintenance_mode') {
+    if (
+      row.key === 'announcement' ||
+      row.key === 'max_active_rooms' ||
+      row.key === 'maintenance_mode' ||
+      row.key === 'single_room_expire_minutes' ||
+      row.key === 'multi_room_auto_settle_minutes'
+    ) {
       configs[row.key] = row.value ?? '';
     }
   }
   return configs;
+}
+
+/**
+ * 级联删除房间及其流水、成员关系，以及仅属于该房间的虚拟游客账号
+ */
+export async function deleteRoomCascade(db: D1Database, roomId: number): Promise<void> {
+  await db.batch([
+    db.prepare('DELETE FROM transactions WHERE room_id = ?').bind(roomId),
+    db.prepare('DELETE FROM room_users WHERE room_id = ?').bind(roomId),
+    db.prepare('DELETE FROM rooms WHERE id = ?').bind(roomId),
+    db
+      .prepare("DELETE FROM users WHERE COALESCE(is_guest, 0) = 1 AND openid LIKE ?")
+      .bind(`guest_r${roomId}_%`)
+  ]);
 }
 
 /**
@@ -57,10 +109,18 @@ export async function fetchRoomFullState(db: D1Database, roomId: number): Promis
   const [playersRes, txRes] = await Promise.all([
     db
       .prepare(
-        `SELECT ru.user_id, u.nickname, u.avatar_url, ROUND(ru.score, 2) as score
+        `SELECT ru.user_id, u.nickname, u.avatar_url, ROUND(ru.score, 2) as score,
+                COALESCE(u.is_guest, 0) as is_guest,
+                CASE WHEN EXISTS (
+                  SELECT 1 FROM transactions t
+                  WHERE t.room_id = ru.room_id
+                    AND t.is_undone = 0
+                    AND (t.from_user_id = ru.user_id OR t.to_user_id = ru.user_id)
+                ) THEN 1 ELSE 0 END as has_tx
          FROM room_users ru
          JOIN users u ON ru.user_id = u.id
-         WHERE ru.room_id = ?`
+         WHERE ru.room_id = ?
+         ORDER BY ru.joined_at ASC`
       )
       .bind(roomId)
       .all<RoomPlayerRow>(),
@@ -126,17 +186,22 @@ export async function broadcastRoomUpdate(
 }
 
 /**
- * 清理超过 30 分钟且只有 <= 1 人的空置房间
+ * 清理超过系统配置时长（默认 30 分钟）且只有 <= 1 人的空置房间
  */
 export async function cleanupExpiredRooms(db: D1Database): Promise<{ deletedCount: number; roomIds: number[] }> {
   try {
+    const configs = await getSystemConfigs(db);
+    const { singleExpireMinutes } = parseTimeoutMinutes(configs);
+    const modifier = `-${singleExpireMinutes} minutes`;
+
     const expiredRooms = await db
       .prepare(
         `SELECT id FROM rooms
          WHERE status = 0
-           AND created_at < datetime('now', '-30 minutes')
+           AND created_at < datetime('now', ?)
            AND (SELECT COUNT(1) FROM room_users ru WHERE ru.room_id = rooms.id) <= 1`
       )
+      .bind(modifier)
       .all<{ id: number }>();
 
     const results = expiredRooms.results || [];
@@ -150,11 +215,14 @@ export async function cleanupExpiredRooms(db: D1Database): Promise<{ deletedCoun
       statements.push(
         db.prepare('DELETE FROM transactions WHERE room_id = ?').bind(roomId),
         db.prepare('DELETE FROM room_users WHERE room_id = ?').bind(roomId),
-        db.prepare('DELETE FROM rooms WHERE id = ?').bind(roomId)
+        db.prepare('DELETE FROM rooms WHERE id = ?').bind(roomId),
+        db
+          .prepare("DELETE FROM users WHERE COALESCE(is_guest, 0) = 1 AND openid LIKE ?")
+          .bind(`guest_r${roomId}_%`)
       );
     }
     await db.batch(statements);
-    console.log(`[Cleanup] 成功清理 ${roomIds.length} 个超时单人无效房间`);
+    console.log(`[Cleanup] 成功清理 ${roomIds.length} 个超时（>${singleExpireMinutes}分钟）单人无效房间`);
     return { deletedCount: roomIds.length, roomIds };
   } catch (err) {
     console.error('[Cleanup] 清理超时房间出错:', err);
@@ -163,27 +231,42 @@ export async function cleanupExpiredRooms(db: D1Database): Promise<{ deletedCoun
 }
 
 /**
- * 自动结算超过 1 小时无有效转账的多人房间（单人空房交由 cleanupExpiredRooms 清理）
+ * 超时不活跃多人房间处理（默认 60 分钟）：
+ * - 产生过有效流水的房间：自动结算并推送通知
+ * - 0 有效流水的空局：直接清理删除，不留无效空记录
  */
 export async function autoSettleInactiveRooms(
   db: D1Database,
   roomDoNamespace?: DurableObjectNamespace
 ): Promise<void> {
   try {
+    const configs = await getSystemConfigs(db);
+    const { multiAutoSettleMinutes } = parseTimeoutMinutes(configs);
+    const modifier = `-${multiAutoSettleMinutes} minutes`;
+
     const inactiveRooms = await db
       .prepare(
-        `SELECT id FROM rooms
+        `SELECT id,
+                (SELECT COUNT(1) FROM transactions t WHERE t.room_id = rooms.id AND t.is_undone = 0) as valid_tx_count
+         FROM rooms
          WHERE status = 0
            AND (SELECT COUNT(1) FROM room_users ru WHERE ru.room_id = rooms.id) > 1
            AND datetime(COALESCE(
              (SELECT MAX(created_at) FROM transactions WHERE room_id = rooms.id AND is_undone = 0),
              created_at
-           )) < datetime('now', '-1 hour')`
+           )) < datetime('now', ?)`
       )
-      .all<{ id: number }>();
+      .bind(modifier)
+      .all<{ id: number; valid_tx_count: number }>();
 
     const results = inactiveRooms.results || [];
     for (const r of results) {
+      if ((r.valid_tx_count || 0) === 0) {
+        await deleteRoomCascade(db, r.id);
+        console.log(`[Auto Cleanup] 已自动删除超时无流水的多人空房 ID: ${r.id}`);
+        continue;
+      }
+
       const updateRes = await db
         .prepare('UPDATE rooms SET status = 1, version = version + 1 WHERE id = ? AND status = 0')
         .bind(r.id)

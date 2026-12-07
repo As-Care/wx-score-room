@@ -5,6 +5,7 @@ CREATE TABLE IF NOT EXISTS users (
     nickname TEXT NOT NULL,            -- 昵称
     avatar_url TEXT,                   -- 头像链接
     status INTEGER DEFAULT 1,          -- 账号状态 (0: 禁用, 1: 正常)
+    is_guest INTEGER DEFAULT 0,        -- 是否为房内虚拟/游客牌友 (0: 真实微信用户, 1: 游客)
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 

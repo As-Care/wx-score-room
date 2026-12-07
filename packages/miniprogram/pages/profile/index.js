@@ -7,6 +7,14 @@ Page({
     navBarHeight: 44,
     userInfo: null,
     activeTab: 0, // 0: 历史对局, 1: 我的战友
+    timeRange: 'all', // all | week | month | year
+    timeRangeLabel: '全部',
+    timeRanges: [
+      { key: 'all', label: '全部' },
+      { key: 'week', label: '本周' },
+      { key: 'month', label: '本月' },
+      { key: 'year', label: '今年' }
+    ],
     historyRooms: [],
     hasOwnedRoom: false,
     friendsList: [],
@@ -17,6 +25,13 @@ Page({
     totalGames: 0,
     winRate: 0,
     totalScore: 0,
+
+    // 战友交手详情弹窗
+    showFriendDetail: false,
+    friendDetailLoading: false,
+    friendDetailInfo: null,
+    friendDetailSummary: null,
+    friendDetailRooms: [],
 
     // 分页与加载状态管理
     page: 1,
@@ -76,9 +91,10 @@ Page({
 
     this.setData({ isLoading: true });
     const limit = this.data.limit;
+    const range = this.data.timeRange || 'all';
 
     app.request({
-      url: `/api/user/history?page=${targetPage}&limit=${limit}`,
+      url: `/api/user/history?page=${targetPage}&limit=${limit}&range=${range}`,
       method: 'GET',
       loading: false
     }).then((data) => {
@@ -149,6 +165,87 @@ Page({
       this.setData({ isLoading: false });
       console.error('拉取战绩数据失败', err);
       if (isRefresh) wx.stopPullDownRefresh();
+    });
+  },
+
+  switchTimeRange: function (e) {
+    const key = e.currentTarget.dataset.key;
+    if (!key || key === this.data.timeRange || this.data.isLoading) return;
+    const found = this.data.timeRanges.find((r) => r.key === key);
+    this.setData(
+      {
+        timeRange: key,
+        timeRangeLabel: found ? found.label : '全部'
+      },
+      () => {
+        this.loadProfileData(true, false);
+      }
+    );
+  },
+
+  onFriendTap: function (e) {
+    const friend = e.currentTarget.dataset.friend;
+    if (!friend || friend.isMe || !friend.friend_id) return;
+
+    this.setData({
+      showFriendDetail: true,
+      friendDetailLoading: true,
+      friendDetailInfo: {
+        id: friend.friend_id,
+        nickname: friend.nickname,
+        avatar_url: friend.avatar_url || ''
+      },
+      friendDetailSummary: null,
+      friendDetailRooms: []
+    });
+
+    const range = this.data.timeRange || 'all';
+    app.request({
+      url: `/api/user/friend-detail?friend_id=${friend.friend_id}&range=${range}`,
+      method: 'GET',
+      loading: false
+    }).then((res) => {
+      const rooms = (res.rooms || []).map((r) => ({
+        ...r,
+        my_score: sanitizeScore(r.my_score),
+        friend_score: sanitizeScore(r.friend_score),
+        created_at: r.created_at ? formatLocalTime(r.created_at) : ''
+      }));
+      const summary = res.summary || {};
+      this.setData({
+        friendDetailInfo: res.friend || this.data.friendDetailInfo,
+        friendDetailSummary: {
+          co_games: summary.co_games || 0,
+          my_wins: summary.my_wins || 0,
+          my_losses: summary.my_losses || 0,
+          my_win_rate: summary.my_win_rate || 0,
+          my_net_score: sanitizeScore(summary.my_net_score),
+          friend_net_score: sanitizeScore(summary.friend_net_score),
+          my_beat_friend_count: summary.my_beat_friend_count || 0,
+          direct_given: sanitizeScore(summary.direct_given),
+          direct_received: sanitizeScore(summary.direct_received),
+          direct_net: sanitizeScore(summary.direct_net)
+        },
+        friendDetailRooms: rooms,
+        friendDetailLoading: false
+      });
+    }).catch((err) => {
+      console.error('拉取战友交手详情失败', err);
+      this.setData({ friendDetailLoading: false });
+    });
+  },
+
+  onCloseFriendDetail: function () {
+    this.setData({ showFriendDetail: false });
+  },
+
+  goToCoRoom: function (e) {
+    const roomId = e.currentTarget.dataset.roomId;
+    const roomCode = e.currentTarget.dataset.roomCode;
+    const roomStatus = e.currentTarget.dataset.roomStatus || 1;
+    this.setData({ showFriendDetail: false });
+    wx.navigateTo({
+      url: `/pages/room/index?room_id=${roomId}&room_code=${roomCode}&status=${roomStatus}`
     });
   },
 

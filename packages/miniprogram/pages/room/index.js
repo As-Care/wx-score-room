@@ -25,6 +25,13 @@ Page({
     showTeaModal: false,
     showScoreModal: false,
     showSettleReport: false,
+    showAddGuestModal: false,
+    showMemberModal: false,
+
+    // 虚拟牌友与成员管理
+    inputGuestNickname: '',
+    guestPlayers: [],
+    myCanLeave: false,
 
     // 茶水参数设置输入
     inputTotalTea: '',
@@ -35,9 +42,14 @@ Page({
     // 记分参数
     selectedPlayer: null,
     isPureTea: false,
+    scoreMode: 'pay_to_target', // 'pay_to_target' | 'guest_pay_out'
     myCurrentScore: 0,
     payers: [],
     selectedPayerId: 0,
+    selectedPayerName: '',
+    proxyRecipients: [],
+    proxyRecipientId: null,
+    proxyRecipientName: '',
     inputScore: '',
     deductTeaChecked: true,
     previewTeaDeducted: 0,
@@ -78,6 +90,7 @@ Page({
   isDormant: false,
   isPageVisible: false,
   _submitting: false,
+  _kickedHandled: false,
 
   onLoad: function (options) {
     this.setData({
@@ -159,13 +172,44 @@ Page({
     const formattedPlayers = (payload.players || [])
       .map((p) => ({
         ...p,
-        score: sanitizeScore(p.score)
+        score: sanitizeScore(p.score),
+        is_guest: p.is_guest ? 1 : 0,
+        has_tx: p.has_tx ? 1 : 0
       }))
       .sort((a, b) => {
         if (a.user_id === myId) return -1;
         if (b.user_id === myId) return 1;
         return 0;
       });
+
+    // 若进行中房间推送的新成员列表已不包含当前用户，说明已被房主移出或已退出
+    if (
+      room.status === 0 &&
+      myId > 0 &&
+      formattedPlayers.length > 0 &&
+      !formattedPlayers.some((p) => p.user_id === myId)
+    ) {
+      if (!this._kickedHandled) {
+        this._kickedHandled = true;
+        this.clearDormancyTimer();
+        this.closeWebSocket();
+        wx.showModal({
+          title: '提示',
+          content: '您已被房主移出该房间',
+          showCancel: false,
+          success: () => {
+            wx.reLaunch({ url: '/pages/index/index' });
+          }
+        });
+      }
+      return;
+    }
+
+    const guestPlayers = formattedPlayers.filter((p) => p.is_guest === 1);
+    const myPlayer = formattedPlayers.find((p) => p.user_id === myId);
+    const myCanLeave = Boolean(
+      myPlayer && room.owner_id !== myId && room.status === 0 && myPlayer.has_tx === 0 && myPlayer.score === 0
+    );
 
     const formattedTransactions = formatTransactionsList(payload.transactions || []);
     const personalTxs = formattedTransactions.filter(
@@ -176,6 +220,8 @@ Page({
       roomInfo: formattedRoom,
       roomCode: room.room_code || this.data.roomCode,
       players: formattedPlayers,
+      guestPlayers,
+      myCanLeave,
       transactions: formattedTransactions,
       personalTransactions: personalTxs,
       localVersion: room.version,
@@ -694,20 +740,231 @@ Page({
     });
   },
 
-  onPlayerTap: function (e) {
-    const clickedPlayer = e.currentTarget.dataset.user;
-    if (!clickedPlayer || this.data.roomInfo.status === 1) return;
+  // ===== 虚拟/游客牌友与房内成员管理 =====
+  showAddGuestPopup: function () {
+    if (!this.data.isOwner || this.data.roomInfo.status === 1) return;
+    this.setData({
+      showAddGuestModal: true,
+      inputGuestNickname: '',
+      keyboardHeight: 0
+    });
+  },
 
+  onCloseAddGuestPopup: function () {
+    this.setData({
+      showAddGuestModal: false,
+      keyboardHeight: 0
+    });
+  },
+
+  onGuestNicknameChange: function (e) {
+    this.setData({ inputGuestNickname: e.detail || '' });
+  },
+
+  submitAddGuest: function () {
+    if (this._submitting) return;
+    const nickname = String(this.data.inputGuestNickname || '').trim();
+    if (!nickname) {
+      wx.showToast({ title: '请输入虚拟牌友昵称', icon: 'none' });
+      return;
+    }
+    if (nickname.length > 16) {
+      wx.showToast({ title: '昵称最多 16 个字', icon: 'none' });
+      return;
+    }
+
+    this._submitting = true;
+    app.request({
+      url: '/api/room/guest/add',
+      method: 'POST',
+      data: {
+        room_id: this.data.roomId,
+        nickname
+      },
+      loading: true,
+      loadingTitle: '添加中...'
+    }).then(() => {
+      this.setData({
+        showAddGuestModal: false,
+        inputGuestNickname: '',
+        keyboardHeight: 0
+      });
+      wx.showToast({ title: '已添加虚拟牌友', icon: 'success', duration: 900 });
+    }).catch(() => {}).finally(() => {
+      this._submitting = false;
+    });
+  },
+
+  showMemberPopup: function () {
+    if (this.data.roomInfo.status === 1) return;
+    this.setData({ showMemberModal: true });
+  },
+
+  onCloseMemberPopup: function () {
+    this.setData({ showMemberModal: false });
+  },
+
+  onOpenGuestProxyScore: function (e) {
+    const guest = e.currentTarget.dataset.user;
+    if (!guest || !this.data.isOwner || this.data.roomInfo.status === 1) return;
+    this.setData({ showMemberModal: false });
+    this._openScoreModalForPlayer(guest, 'guest_pay_out');
+  },
+
+  onKickMember: function (e) {
+    if (this._submitting) return;
+    const target = e.currentTarget.dataset.user;
+    if (!target || !this.data.isOwner || this.data.roomInfo.status === 1) return;
+
+    wx.showModal({
+      title: '移出成员',
+      content: `确定将【${target.nickname}】移出当前房间吗？`,
+      confirmText: '确认移出',
+      confirmColor: '#ee0a24',
+      success: (res) => {
+        if (!res.confirm || this._submitting) return;
+        this._submitting = true;
+        app.request({
+          url: '/api/room/kick',
+          method: 'POST',
+          data: {
+            room_id: this.data.roomId,
+            target_user_id: target.user_id
+          },
+          loading: true,
+          loadingTitle: '正在移出...'
+        }).then(() => {
+          wx.showToast({ title: '已移出该成员', icon: 'success', duration: 900 });
+        }).catch(() => {}).finally(() => {
+          this._submitting = false;
+        });
+      }
+    });
+  },
+
+  onTransferOwner: function (e) {
+    if (this._submitting) return;
+    const target = e.currentTarget.dataset.user;
+    if (!target || !this.data.isOwner || this.data.roomInfo.status === 1 || target.is_guest === 1) return;
+
+    wx.showModal({
+      title: '转让房主',
+      content: `确定将房主权限转让给【${target.nickname}】吗？转让后您将变为普通玩家，由对方负责结算与成员管理。`,
+      confirmText: '确认转让',
+      success: (res) => {
+        if (!res.confirm || this._submitting) return;
+        this._submitting = true;
+        app.request({
+          url: '/api/room/transfer-owner',
+          method: 'POST',
+          data: {
+            room_id: this.data.roomId,
+            target_user_id: target.user_id
+          },
+          loading: true,
+          loadingTitle: '正在转让...'
+        }).then(() => {
+          this.setData({ showMemberModal: false });
+          wx.showToast({ title: `已转让给 ${target.nickname}`, icon: 'success' });
+        }).catch(() => {}).finally(() => {
+          this._submitting = false;
+        });
+      }
+    });
+  },
+
+  onLeaveRoom: function () {
+    if (this._submitting || this.data.isOwner || this.data.roomInfo.status === 1) return;
+    wx.showModal({
+      title: '退出房间',
+      content: '确认退出当前房间并移除本人的入房占位吗？',
+      confirmText: '确认退出',
+      confirmColor: '#ee0a24',
+      success: (res) => {
+        if (!res.confirm || this._submitting) return;
+        this._submitting = true;
+        this._kickedHandled = true;
+        app.request({
+          url: '/api/room/leave',
+          method: 'POST',
+          data: { room_id: this.data.roomId },
+          loading: true,
+          loadingTitle: '正在退出...'
+        }).then(() => {
+          this.clearDormancyTimer();
+          this.closeWebSocket();
+          wx.showToast({ title: '已退出房间', icon: 'success', duration: 800 });
+          setTimeout(() => {
+            wx.reLaunch({ url: '/pages/index/index' });
+          }, 500);
+        }).catch(() => {
+          this._kickedHandled = false;
+        }).finally(() => {
+          this._submitting = false;
+        });
+      }
+    });
+  },
+
+  _buildPayersForTarget: function (targetUserId) {
+    const myId = this.data.myUserId;
+    const myPlayer = this.data.players.find((p) => p.user_id === myId);
+    const list = [];
+    if (myPlayer && myId !== targetUserId) {
+      list.push({ user_id: myId, nickname: '我 (本人)', is_guest: 0 });
+    }
+    if (this.data.isOwner) {
+      this.data.guestPlayers.forEach((g) => {
+        if (g.user_id !== targetUserId) {
+          list.push({ user_id: g.user_id, nickname: g.nickname, is_guest: 1 });
+        }
+      });
+    }
+    return list;
+  },
+
+  _buildRecipientsForGuest: function (guestUserId) {
+    const list = this.data.players
+      .filter((p) => p.user_id !== guestUserId)
+      .map((p) => ({
+        user_id: p.user_id,
+        nickname: p.user_id === this.data.myUserId ? `${p.nickname} (我)` : p.nickname,
+        raw_nickname: p.nickname,
+        is_tea: false
+      }));
+
+    const room = this.data.roomInfo || {};
+    if (room.total_tea_money > 0 && room.accumulated_tea_money < room.total_tea_money) {
+      list.push({
+        user_id: 0,
+        nickname: '🍵 茶水金库',
+        raw_nickname: '茶水金库',
+        is_tea: true
+      });
+    }
+    return list;
+  },
+
+  _openScoreModalForPlayer: function (clickedPlayer, preferredMode = 'pay_to_target') {
     const myId = this.data.myUserId;
     const isPureTea = clickedPlayer.user_id === myId;
+    const room = this.data.roomInfo || {};
+    const defaultDeductTea =
+      room.tea_money_per_tx > 0 && room.accumulated_tea_money < room.total_tea_money;
 
     if (isPureTea) {
       const myPlayer = this.data.players.find((p) => p.user_id === myId) || clickedPlayer;
       this.setData({
         selectedPlayer: clickedPlayer,
         isPureTea: true,
+        scoreMode: 'pay_to_target',
         myCurrentScore: sanitizeScore(myPlayer.score),
+        payers: [],
         selectedPayerId: myId,
+        selectedPayerName: '我',
+        proxyRecipients: [],
+        proxyRecipientId: null,
+        proxyRecipientName: '',
         inputScore: '',
         deductTeaChecked: false,
         showScoreModal: true,
@@ -717,17 +974,47 @@ Page({
         avatarUrl: app.globalData.userInfo ? app.globalData.userInfo.avatar_url || '' : myPlayer.avatar_url || '',
         nickname: app.globalData.userInfo ? app.globalData.userInfo.nickname || '' : myPlayer.nickname || ''
       });
-    } else {
+    } else if (this.data.isOwner && clickedPlayer.is_guest === 1 && preferredMode === 'guest_pay_out') {
+      const recipients = this._buildRecipientsForGuest(clickedPlayer.user_id);
+      const firstRec = recipients[0] || null;
       this.setData({
         selectedPlayer: clickedPlayer,
         isPureTea: false,
-        selectedPayerId: myId,
+        scoreMode: 'guest_pay_out',
+        payers: [],
+        selectedPayerId: clickedPlayer.user_id,
+        selectedPayerName: clickedPlayer.nickname,
+        proxyRecipients: recipients,
+        proxyRecipientId: firstRec ? firstRec.user_id : null,
+        proxyRecipientName: firstRec ? firstRec.raw_nickname : '',
         inputScore: '',
         previewTeaDeducted: 0,
         previewActualReceive: 0,
-        deductTeaChecked:
-          this.data.roomInfo.tea_money_per_tx > 0 &&
-          this.data.roomInfo.accumulated_tea_money < this.data.roomInfo.total_tea_money,
+        deductTeaChecked: firstRec && firstRec.user_id === 0 ? false : defaultDeductTea,
+        showScoreModal: true,
+        scoreFieldFocus: false
+      });
+    } else {
+      const payers = this._buildPayersForTarget(clickedPlayer.user_id);
+      const recipients =
+        this.data.isOwner && clickedPlayer.is_guest === 1
+          ? this._buildRecipientsForGuest(clickedPlayer.user_id)
+          : [];
+      const firstRec = recipients[0] || null;
+      this.setData({
+        selectedPlayer: clickedPlayer,
+        isPureTea: false,
+        scoreMode: 'pay_to_target',
+        payers,
+        selectedPayerId: myId,
+        selectedPayerName: '我',
+        proxyRecipients: recipients,
+        proxyRecipientId: firstRec ? firstRec.user_id : null,
+        proxyRecipientName: firstRec ? firstRec.raw_nickname : '',
+        inputScore: '',
+        previewTeaDeducted: 0,
+        previewActualReceive: 0,
+        deductTeaChecked: defaultDeductTea,
         showScoreModal: true,
         scoreFieldFocus: false
       });
@@ -740,6 +1027,77 @@ Page({
     }, 320);
   },
 
+  onPlayerTap: function (e) {
+    const clickedPlayer = e.currentTarget.dataset.user;
+    if (!clickedPlayer || this.data.roomInfo.status === 1) return;
+    this._openScoreModalForPlayer(clickedPlayer, 'pay_to_target');
+  },
+
+  switchScoreMode: function (e) {
+    const mode = e.currentTarget.dataset.mode;
+    const selected = this.data.selectedPlayer;
+    if (!selected || mode === this.data.scoreMode) return;
+
+    const room = this.data.roomInfo || {};
+    const defaultDeductTea =
+      room.tea_money_per_tx > 0 && room.accumulated_tea_money < room.total_tea_money;
+
+    if (mode === 'guest_pay_out') {
+      const recipients = this._buildRecipientsForGuest(selected.user_id);
+      const firstRec = recipients[0] || null;
+      const deductTea = firstRec && firstRec.user_id === 0 ? false : defaultDeductTea;
+      this.setData({
+        scoreMode: 'guest_pay_out',
+        selectedPayerId: selected.user_id,
+        selectedPayerName: selected.nickname,
+        proxyRecipients: recipients,
+        proxyRecipientId: firstRec ? firstRec.user_id : null,
+        proxyRecipientName: firstRec ? firstRec.raw_nickname : '',
+        deductTeaChecked: deductTea
+      }, () => {
+        this.updateScorePreview(this.data.inputScore, deductTea);
+      });
+    } else {
+      const payers = this._buildPayersForTarget(selected.user_id);
+      this.setData({
+        scoreMode: 'pay_to_target',
+        payers,
+        selectedPayerId: this.data.myUserId,
+        selectedPayerName: '我',
+        deductTeaChecked: defaultDeductTea
+      }, () => {
+        this.updateScorePreview(this.data.inputScore, defaultDeductTea);
+      });
+    }
+  },
+
+  onSelectPayer: function (e) {
+    const payerId = parseInt(e.currentTarget.dataset.id, 10);
+    const payer = (this.data.payers || []).find((p) => p.user_id === payerId);
+    if (!payer) return;
+    this.setData({
+      selectedPayerId: payer.user_id,
+      selectedPayerName: payer.user_id === this.data.myUserId ? '我' : payer.nickname
+    });
+  },
+
+  onSelectProxyRecipient: function (e) {
+    const recId = parseInt(e.currentTarget.dataset.id, 10);
+    const rec = (this.data.proxyRecipients || []).find((r) => r.user_id === recId);
+    if (!rec) return;
+    const room = this.data.roomInfo || {};
+    const defaultDeductTea =
+      room.tea_money_per_tx > 0 && room.accumulated_tea_money < room.total_tea_money;
+    const deductTea = rec.user_id === 0 ? false : defaultDeductTea;
+    this.setData({
+      proxyRecipientId: rec.user_id,
+      proxyRecipientName: rec.raw_nickname,
+      deductTeaChecked: deductTea
+    }, () => {
+      this.updateScorePreview(this.data.inputScore, deductTea);
+    });
+  },
+
   onCloseScorePopup: function () {
     this.setData({
       showScoreModal: false,
@@ -749,7 +1107,9 @@ Page({
   },
 
   updateScorePreview: function (scoreInput, deductTea) {
-    if (this.data.isPureTea) {
+    const isTargetTeaVault =
+      this.data.isPureTea || (this.data.scoreMode === 'guest_pay_out' && this.data.proxyRecipientId === 0);
+    if (isTargetTeaVault) {
       this.setData({ previewTeaDeducted: 0, previewActualReceive: 0 });
       return;
     }
@@ -798,7 +1158,10 @@ Page({
       return;
     }
 
-    if (this.data.isPureTea) {
+    const fromUserId = this.data.selectedPayerId || myId;
+    const isGuestPayTea = this.data.scoreMode === 'guest_pay_out' && this.data.proxyRecipientId === 0;
+
+    if (this.data.isPureTea || isGuestPayTea) {
       const room = this.data.roomInfo;
       if (room.total_tea_money <= 0) {
         wx.showToast({ title: '本房间未设置茶水规则，无需缴纳', icon: 'none' });
@@ -815,6 +1178,7 @@ Page({
         method: 'POST',
         data: {
           room_id: this.data.roomId,
+          from_user_id: fromUserId,
           to_user_id: 0,
           amount,
           deduct_tea: false
@@ -829,13 +1193,24 @@ Page({
       return;
     }
 
+    const toUserId =
+      this.data.scoreMode === 'guest_pay_out'
+        ? this.data.proxyRecipientId
+        : this.data.selectedPlayer.user_id;
+
+    if (!toUserId) {
+      wx.showToast({ title: '请选择得分玩家', icon: 'none' });
+      return;
+    }
+
     this._submitting = true;
     app.request({
       url: '/api/room/score',
       method: 'POST',
       data: {
         room_id: this.data.roomId,
-        to_user_id: this.data.selectedPlayer.user_id,
+        from_user_id: fromUserId,
+        to_user_id: toUserId,
         amount,
         deduct_tea: this.data.deductTeaChecked
       },

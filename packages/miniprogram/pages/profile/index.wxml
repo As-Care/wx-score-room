@@ -22,7 +22,7 @@
           <text class="user-register-time">打牌记账专属游戏玩家</text>
         </view>
         <view class="user-total-score flex-column align-end">
-          <text class="total-score-label">历史总积分</text>
+          <text class="total-score-label">{{timeRange === 'all' ? '历史总积分' : timeRangeLabel + '总积分'}}</text>
           <text class="total-score-desc">(仅计算已结束对局)</text>
           <text class="total-score-value {{totalScore >= 0 ? 'score-red' : 'score-green'}}">{{totalScore >= 0 ? '+' : ''}}{{totalScore}}</text>
         </view>
@@ -49,6 +49,19 @@
           <text class="stat-label">胜率</text>
           <text class="stat-value text-blue">{{winRate}}%</text>
         </view>
+      </view>
+    </view>
+
+    <!-- 时间筛选胶囊栏 -->
+    <view class="time-range-bar flex-row align-center justify-between">
+      <view
+        class="time-range-pill flex-center {{timeRange === item.key ? 'active' : ''}}"
+        wx:for="{{timeRanges}}"
+        wx:key="key"
+        bindtap="switchTimeRange"
+        data-key="{{item.key}}"
+      >
+        {{item.label}}
       </view>
     </view>
 
@@ -155,7 +168,16 @@
 
       <!-- 2. 战友榜列表 -->
       <view class="friends-list-view" wx:if="{{activeTab === 1}}">
-        <view class="glass-card friend-stat-card flex-row align-center {{item.isMe ? 'friend-me' : ''}}" wx:for="{{friendsList}}" wx:key="friend_id">
+        <view class="swipe-hint-bar" wx:if="{{friendsList.length > 1}}">
+          <text class="swipe-hint-text">💡 点击战友卡片可查看两人交手详情与共同对局</text>
+        </view>
+        <view
+          class="glass-card friend-stat-card flex-row align-center {{item.isMe ? 'friend-me' : 'friend-clickable'}}"
+          wx:for="{{friendsList}}"
+          wx:key="friend_id"
+          bindtap="onFriendTap"
+          data-friend="{{item}}"
+        >
           <!-- 绝对排行序号 -->
           <view class="friend-rank-box flex-center">
             <view class="friend-rank-num {{item.rank === 1 ? 'rank-1' : (item.rank === 2 ? 'rank-2' : (item.rank === 3 ? 'rank-3' : 'rank-other'))}}">
@@ -173,13 +195,15 @@
 
           <view class="friend-main-info flex-1 flex-column">
             <text class="friend-name">{{item.nickname}}</text>
-            <text class="friend-count" wx:if="{{!item.isMe}}">共同对局 {{item.play_count}} 次</text>
+            <text class="friend-count" wx:if="{{!item.isMe}}">共同对局 {{item.play_count}} 次 · 点击看交手</text>
           </view>
 
           <view class="friend-outcome-box flex-column align-end">
             <text class="outcome-label">{{item.isMe ? '胜负累计' : '同场胜负累计'}}</text>
             <text class="outcome-score {{item.net_score > 0 ? 'score-positive' : (item.net_score < 0 ? 'score-negative' : 'score-zero')}}" decode="{{true}}">{{item.net_score > 0 ? '+' + item.net_score : item.net_score}}&nbsp;分</text>
           </view>
+
+          <van-icon wx:if="{{!item.isMe}}" name="arrow" size="14px" color="#9fb2ae" style="margin-left: 10rpx;" />
         </view>
 
         <view class="empty-state flex-column flex-center" wx:if="{{friendsList.length === 0}}">
@@ -193,4 +217,98 @@
 
     </view>
   </view>
+
+  <!-- 战友交手详情底部弹窗 -->
+  <van-popup
+    show="{{ showFriendDetail }}"
+    round
+    closeable
+    position="bottom"
+    bind:close="onCloseFriendDetail"
+    custom-style="border-radius: 40rpx 40rpx 0 0; max-height: 82vh;"
+  >
+    <view class="friend-detail-popup flex-column">
+      <!-- 顶部战友信息 -->
+      <view class="fd-header flex-row align-center" wx:if="{{friendDetailInfo}}">
+        <view class="friend-avatar-box flex-center" style="width: 84rpx; height: 84rpx; margin-right: 20rpx;">
+          <image class="friend-avatar" src="{{friendDetailInfo.avatar_url}}" mode="aspectFill" wx:if="{{friendDetailInfo.avatar_url}}"></image>
+          <view class="friend-avatar-text flex-center" wx:else>{{friendDetailInfo.nickname[0] || '?'}}</view>
+        </view>
+        <view class="flex-column" style="flex: 1; min-width: 0;">
+          <view class="flex-row align-center">
+            <text class="fd-title ellipsis">与【{{friendDetailInfo.nickname}}】交手记录</text>
+          </view>
+          <text class="fd-range-tag">统计范围：{{timeRangeLabel}}已结算对局</text>
+        </view>
+      </view>
+
+      <!-- 加载状态 -->
+      <view class="fd-loading flex-center" wx:if="{{friendDetailLoading}}">
+        <van-loading size="32px" type="spinner" color="#0b9b77" vertical>加载交手战绩中...</van-loading>
+      </view>
+
+      <!-- 交手汇总与共同房间列表 -->
+      <block wx:elif="{{friendDetailSummary}}">
+        <view class="fd-stats-grid">
+          <view class="fd-stat-card">
+            <text class="fd-stat-label">共同对局</text>
+            <text class="fd-stat-num text-blue">{{friendDetailSummary.co_games}} 局</text>
+            <text class="fd-stat-sub">同场胜过TA {{friendDetailSummary.my_beat_friend_count}} 局</text>
+          </view>
+          <view class="fd-stat-card">
+            <text class="fd-stat-label">同场我的胜率</text>
+            <text class="fd-stat-num text-blue">{{friendDetailSummary.my_win_rate}}%</text>
+            <text class="fd-stat-sub">赢 {{friendDetailSummary.my_wins}} · 输 {{friendDetailSummary.my_losses}}</text>
+          </view>
+          <view class="fd-stat-card">
+            <text class="fd-stat-label">同场我的累计</text>
+            <text class="fd-stat-num {{friendDetailSummary.my_net_score > 0 ? 'score-positive' : (friendDetailSummary.my_net_score < 0 ? 'score-negative' : 'score-zero')}}">{{friendDetailSummary.my_net_score > 0 ? '+' : ''}}{{friendDetailSummary.my_net_score}} 分</text>
+            <text class="fd-stat-sub">TA 累计 {{friendDetailSummary.friend_net_score > 0 ? '+' : ''}}{{friendDetailSummary.friend_net_score}} 分</text>
+          </view>
+          <view class="fd-stat-card">
+            <text class="fd-stat-label">两人直接往来</text>
+            <text class="fd-stat-num {{friendDetailSummary.direct_net > 0 ? 'score-positive' : (friendDetailSummary.direct_net < 0 ? 'score-negative' : 'score-zero')}}">{{friendDetailSummary.direct_net > 0 ? '+' : ''}}{{friendDetailSummary.direct_net}} 分</text>
+            <text class="fd-stat-sub">收 {{friendDetailSummary.direct_received}} · 出 {{friendDetailSummary.direct_given}}</text>
+          </view>
+        </view>
+
+        <view class="fd-section-title">📜 共同对局明细（点击查看账单）</view>
+        <scroll-view scroll-y="true" class="fd-rooms-scroll">
+          <view
+            class="fd-room-item flex-row align-center justify-between"
+            wx:for="{{friendDetailRooms}}"
+            wx:key="room_id"
+            bindtap="goToCoRoom"
+            data-room-id="{{item.room_id}}"
+            data-room-code="{{item.room_code}}"
+            data-room-status="{{item.room_status}}"
+          >
+            <view class="flex-column" style="flex: 1; min-width: 0;">
+              <view class="flex-row align-center">
+                <text class="fd-room-code">房间 {{item.room_code}}</text>
+                <text class="fd-room-players">{{item.player_count}}人局</text>
+              </view>
+              <text class="fd-room-time">{{item.created_at}}</text>
+            </view>
+            <view class="fd-room-scores flex-row align-center">
+              <view class="fd-score-col align-end">
+                <text class="fd-score-who">我</text>
+                <text class="fd-score-val {{item.my_score > 0 ? 'score-positive' : (item.my_score < 0 ? 'score-negative' : 'score-zero')}}">{{item.my_score > 0 ? '+' : ''}}{{item.my_score}}</text>
+              </view>
+              <view class="fd-score-vs">VS</view>
+              <view class="fd-score-col align-end">
+                <text class="fd-score-who">TA</text>
+                <text class="fd-score-val {{item.friend_score > 0 ? 'score-positive' : (item.friend_score < 0 ? 'score-negative' : 'score-zero')}}">{{item.friend_score > 0 ? '+' : ''}}{{item.friend_score}}</text>
+              </view>
+              <van-icon name="arrow" size="12px" color="#b2c4c1" style="margin-left: 10rpx;" />
+            </view>
+          </view>
+
+          <view class="fd-empty flex-center" wx:if="{{friendDetailRooms.length === 0}}">
+            <text>当前时间范围内暂无共同已结算对局</text>
+          </view>
+        </scroll-view>
+      </block>
+    </view>
+  </van-popup>
 </view>

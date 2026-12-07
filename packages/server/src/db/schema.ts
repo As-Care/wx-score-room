@@ -9,7 +9,8 @@ export async function ensureSchema(db: D1Database): Promise<void> {
   const alterStatements = [
     'ALTER TABLE rooms ADD COLUMN tea_mode INTEGER DEFAULT 0',
     'ALTER TABLE room_users ADD COLUMN has_viewed_settle INTEGER DEFAULT 0',
-    'ALTER TABLE users ADD COLUMN status INTEGER DEFAULT 1'
+    'ALTER TABLE users ADD COLUMN status INTEGER DEFAULT 1',
+    'ALTER TABLE users ADD COLUMN is_guest INTEGER DEFAULT 0'
   ];
 
   for (const sql of alterStatements) {

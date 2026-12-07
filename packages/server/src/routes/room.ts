@@ -4,10 +4,12 @@ import {
   autoSettleInactiveRooms,
   broadcastRoomUpdate,
   cleanupExpiredRooms,
+  deleteRoomCascade,
   fetchRoomFullState,
   getPublicAssetBase,
   getSystemConfigs,
-  getWechatAccessToken
+  getWechatAccessToken,
+  parseTimeoutMinutes
 } from '../services/room';
 import type { AppEnv, RoomRow } from '../types';
 import { authenticateUser } from '../utils/auth';
@@ -138,13 +140,10 @@ roomRoutes.post('/api/room/create', async (c) => {
         .first<{ id: number }>();
 
       if (existingSingleRoom) {
-        await c.env.DB.batch([
-          c.env.DB.prepare('DELETE FROM transactions WHERE room_id = ?').bind(existingSingleRoom.id),
-          c.env.DB.prepare('DELETE FROM room_users WHERE room_id = ?').bind(existingSingleRoom.id),
-          c.env.DB.prepare('DELETE FROM rooms WHERE id = ?').bind(existingSingleRoom.id)
-        ]);
+        await deleteRoomCascade(c.env.DB, existingSingleRoom.id);
       }
     } else {
+      const { singleExpireMinutes } = parseTimeoutMinutes(configs);
       // 检查是否已有进行中的房间
       const existingRoom = await c.env.DB
         .prepare(
@@ -172,7 +171,7 @@ roomRoutes.post('/api/room/create', async (c) => {
               ageMinutes = Math.floor((Date.now() - createdAt.getTime()) / (1000 * 60));
             }
           }
-          expireMinutes = Math.max(0, 30 - ageMinutes);
+          expireMinutes = Math.max(0, singleExpireMinutes - ageMinutes);
         }
 
         return jsonOk({
@@ -278,26 +277,23 @@ roomRoutes.post('/api/room/join', async (c) => {
       return jsonErr(404, '房间不存在，可能已过期释放');
     }
 
-    // 检查是否已超 30 分钟的单人空置过期房，若是则立即释放
+    // 检查是否已超配置时长的单人空置过期房，若是则立即释放
     if (room.status === 0) {
+      const { singleExpireMinutes } = parseTimeoutMinutes(configs);
       const expiredCheck = await c.env.DB
         .prepare(
           `SELECT 1 as expired FROM rooms
            WHERE id = ?
              AND status = 0
-             AND created_at < datetime('now', '-30 minutes')
+             AND created_at < datetime('now', ?)
              AND (SELECT COUNT(1) FROM room_users ru WHERE ru.room_id = rooms.id) <= 1`
         )
-        .bind(room.id)
+        .bind(room.id, `-${singleExpireMinutes} minutes`)
         .first<{ expired: number }>();
 
       if (expiredCheck) {
-        await c.env.DB.batch([
-          c.env.DB.prepare('DELETE FROM transactions WHERE room_id = ?').bind(room.id),
-          c.env.DB.prepare('DELETE FROM room_users WHERE room_id = ?').bind(room.id),
-          c.env.DB.prepare('DELETE FROM rooms WHERE id = ?').bind(room.id)
-        ]);
-        return jsonErr(404, '该房间已超过30分钟未开始，已自动过期释放');
+        await deleteRoomCascade(c.env.DB, room.id);
+        return jsonErr(404, `该房间已超过${singleExpireMinutes}分钟未开始，已自动过期释放`);
       }
     }
 
@@ -383,7 +379,7 @@ roomRoutes.post('/api/room/set-tea', async (c) => {
   }
 });
 
-// 5. 记分（强制付款人为当前登录用户、校验房间成员关系、ROUND 规避浮点累计误差）
+// 5. 记分（默认付款人为当前登录用户；仅房主允许代本房间虚拟/游客牌友出分；ROUND 规避浮点累计误差）
 roomRoutes.post('/api/room/score', async (c) => {
   try {
     await ensureSchema(c.env.DB);
@@ -393,6 +389,7 @@ roomRoutes.post('/api/room/score', async (c) => {
     const roomId = parsePositiveInt(body.room_id);
     const amount = parsePositiveScore(body.amount);
     const rawToUserId = body.to_user_id === 0 || body.to_user_id === '0' ? 0 : parsePositiveInt(body.to_user_id);
+    const requestedFromUserId = body.from_user_id !== undefined ? parsePositiveInt(body.from_user_id) : null;
     const deductTea = Boolean(body.deduct_tea);
 
     if (!roomId) {
@@ -405,16 +402,21 @@ roomRoutes.post('/api/room/score', async (c) => {
       return jsonErr(400, '得分人参数无效');
     }
 
-    // 强制锁死付款人为当前鉴权通过的登录用户，杜绝代扣分越权
-    const fromUserId = user.id;
+    const fromUserId = requestedFromUserId || user.id;
+    const isProxyScore = fromUserId !== user.id;
     const isPureTea = rawToUserId === 0 || rawToUserId === fromUserId;
 
     const [room, fromMember] = await Promise.all([
       c.env.DB.prepare('SELECT * FROM rooms WHERE id = ?').bind(roomId).first<RoomRow>(),
       c.env.DB
-        .prepare('SELECT 1 FROM room_users WHERE room_id = ? AND user_id = ?')
+        .prepare(
+          `SELECT ru.user_id, COALESCE(u.is_guest, 0) as is_guest
+           FROM room_users ru
+           JOIN users u ON ru.user_id = u.id
+           WHERE ru.room_id = ? AND ru.user_id = ?`
+        )
         .bind(roomId, fromUserId)
-        .first()
+        .first<{ user_id: number; is_guest: number }>()
     ]);
 
     if (!room) {
@@ -424,7 +426,15 @@ roomRoutes.post('/api/room/score', async (c) => {
       return jsonErr(403, '房间对局已结算锁定');
     }
     if (!fromMember) {
-      return jsonErr(403, '您尚未加入该房间，无法记分');
+      return jsonErr(403, isProxyScore ? '所选出分玩家不在当前房间内' : '您尚未加入该房间，无法记分');
+    }
+    if (isProxyScore) {
+      if (room.owner_id !== user.id) {
+        return jsonErr(403, '只有房主可以代虚拟牌友记分');
+      }
+      if (fromMember.is_guest !== 1) {
+        return jsonErr(403, '仅支持代房间内的虚拟牌友出分');
+      }
     }
 
     if (isPureTea) {
@@ -770,15 +780,272 @@ roomRoutes.post('/api/room/delete', async (c) => {
       return jsonErr(403, '只有房主才可以删除该房间');
     }
 
-    await c.env.DB.batch([
-      c.env.DB.prepare('DELETE FROM transactions WHERE room_id = ?').bind(roomId),
-      c.env.DB.prepare('DELETE FROM room_users WHERE room_id = ?').bind(roomId),
-      c.env.DB.prepare('DELETE FROM rooms WHERE id = ?').bind(roomId)
-    ]);
+    await deleteRoomCascade(c.env.DB, roomId);
 
     return jsonOk({ success: true });
   } catch (err) {
     return handleRouteError(err, '删除房间失败');
+  }
+});
+
+// 9.2 房主添加虚拟/游客牌友（房主代记分）
+roomRoutes.post('/api/room/guest/add', async (c) => {
+  try {
+    await ensureSchema(c.env.DB);
+    const user = await authenticateUser(c.req.raw, c.env.DB);
+    const body = await c.req.json().catch(() => ({} as Record<string, unknown>));
+    const roomId = parsePositiveInt(body.room_id);
+    const nickname = typeof body.nickname === 'string' ? body.nickname.trim() : '';
+
+    if (!roomId) {
+      return jsonErr(400, '缺失有效的房间ID');
+    }
+    if (!nickname) {
+      return jsonErr(400, '请输入虚拟牌友昵称');
+    }
+    if (nickname.length > 16) {
+      return jsonErr(400, '昵称长度不能超过 16 个字符');
+    }
+
+    const room = await c.env.DB
+      .prepare('SELECT id, owner_id, status FROM rooms WHERE id = ?')
+      .bind(roomId)
+      .first<RoomRow>();
+
+    if (!room) {
+      return jsonErr(404, '房间不存在');
+    }
+    if (room.status === 1) {
+      return jsonErr(403, '房间对局已结算，无法添加成员');
+    }
+    if (room.owner_id !== user.id) {
+      return jsonErr(403, '只有房主可以添加虚拟牌友');
+    }
+
+    const countRes = await c.env.DB
+      .prepare('SELECT COUNT(1) as count FROM room_users WHERE room_id = ?')
+      .bind(roomId)
+      .first<{ count: number }>();
+
+    if ((countRes?.count || 0) >= 20) {
+      return jsonErr(400, '当前房间人数已达上限（最多 20 人）');
+    }
+
+    const randSuffix = Math.random().toString(36).slice(2, 8);
+    const guestOpenId = `guest_r${roomId}_${Date.now()}_${randSuffix}`;
+
+    const insertUser = await c.env.DB
+      .prepare('INSERT INTO users (openid, nickname, avatar_url, status, is_guest) VALUES (?, ?, NULL, 1, 1)')
+      .bind(guestOpenId, nickname)
+      .run();
+
+    const guestUserId = insertUser.meta.last_row_id;
+
+    await c.env.DB.batch([
+      c.env.DB.prepare('INSERT INTO room_users (room_id, user_id, score) VALUES (?, ?, 0)').bind(roomId, guestUserId),
+      c.env.DB.prepare('UPDATE rooms SET version = version + 1 WHERE id = ?').bind(roomId)
+    ]);
+
+    await broadcastRoomUpdate(roomId, c.env.DB, c.env.ROOM_DO);
+
+    return jsonOk({
+      user_id: guestUserId,
+      nickname,
+      is_guest: 1
+    });
+  } catch (err) {
+    return handleRouteError(err, '添加虚拟牌友失败');
+  }
+});
+
+// 9.3 普通成员主动退出房间（仅允许无有效流水且积分为 0 时退出）
+roomRoutes.post('/api/room/leave', async (c) => {
+  try {
+    await ensureSchema(c.env.DB);
+    const user = await authenticateUser(c.req.raw, c.env.DB);
+    const body = await c.req.json().catch(() => ({} as Record<string, unknown>));
+    const roomId = parsePositiveInt(body.room_id);
+
+    if (!roomId) {
+      return jsonErr(400, '缺失有效的房间ID');
+    }
+
+    const [room, member, validTx] = await Promise.all([
+      c.env.DB.prepare('SELECT id, owner_id, status FROM rooms WHERE id = ?').bind(roomId).first<RoomRow>(),
+      c.env.DB
+        .prepare('SELECT ROUND(score, 2) as score FROM room_users WHERE room_id = ? AND user_id = ?')
+        .bind(roomId, user.id)
+        .first<{ score: number }>(),
+      c.env.DB
+        .prepare(
+          'SELECT COUNT(1) as count FROM transactions WHERE room_id = ? AND is_undone = 0 AND (from_user_id = ? OR to_user_id = ?)'
+        )
+        .bind(roomId, user.id, user.id)
+        .first<{ count: number }>()
+    ]);
+
+    if (!room) {
+      return jsonErr(404, '房间不存在');
+    }
+    if (room.status === 1) {
+      return jsonErr(403, '房间已结算，不可退出');
+    }
+    if (!member) {
+      return jsonErr(400, '您已不在该房间内');
+    }
+    if (room.owner_id === user.id) {
+      return jsonErr(400, '房主请先转让房主身份，或前往战绩中心删除空房');
+    }
+    if ((validTx?.count || 0) > 0 || roundScore(member.score) !== 0) {
+      return jsonErr(400, '您在本房已有有效记分记录，无法退出房间');
+    }
+
+    await c.env.DB.batch([
+      c.env.DB.prepare('DELETE FROM room_users WHERE room_id = ? AND user_id = ?').bind(roomId, user.id),
+      c.env.DB.prepare('UPDATE rooms SET version = version + 1 WHERE id = ?').bind(roomId)
+    ]);
+
+    await broadcastRoomUpdate(roomId, c.env.DB, c.env.ROOM_DO);
+    return jsonOk({ success: true });
+  } catch (err) {
+    return handleRouteError(err, '退出房间失败');
+  }
+});
+
+// 9.4 房主移出未产生有效流水的成员（支持移出误入的普通玩家或虚拟牌友）
+roomRoutes.post('/api/room/kick', async (c) => {
+  try {
+    await ensureSchema(c.env.DB);
+    const user = await authenticateUser(c.req.raw, c.env.DB);
+    const body = await c.req.json().catch(() => ({} as Record<string, unknown>));
+    const roomId = parsePositiveInt(body.room_id);
+    const targetUserId = parsePositiveInt(body.target_user_id);
+
+    if (!roomId || !targetUserId) {
+      return jsonErr(400, '缺少有效的房间或成员参数');
+    }
+
+    const [room, targetMember, validTx, anyTx] = await Promise.all([
+      c.env.DB.prepare('SELECT id, owner_id, status FROM rooms WHERE id = ?').bind(roomId).first<RoomRow>(),
+      c.env.DB
+        .prepare(
+          `SELECT ru.user_id, ROUND(ru.score, 2) as score, COALESCE(u.is_guest, 0) as is_guest
+           FROM room_users ru
+           JOIN users u ON ru.user_id = u.id
+           WHERE ru.room_id = ? AND ru.user_id = ?`
+        )
+        .bind(roomId, targetUserId)
+        .first<{ user_id: number; score: number; is_guest: number }>(),
+      c.env.DB
+        .prepare(
+          'SELECT COUNT(1) as count FROM transactions WHERE room_id = ? AND is_undone = 0 AND (from_user_id = ? OR to_user_id = ?)'
+        )
+        .bind(roomId, targetUserId, targetUserId)
+        .first<{ count: number }>(),
+      c.env.DB
+        .prepare('SELECT COUNT(1) as count FROM transactions WHERE room_id = ? AND (from_user_id = ? OR to_user_id = ?)')
+        .bind(roomId, targetUserId, targetUserId)
+        .first<{ count: number }>()
+    ]);
+
+    if (!room) {
+      return jsonErr(404, '房间不存在');
+    }
+    if (room.status === 1) {
+      return jsonErr(403, '房间已结算，不可移出成员');
+    }
+    if (room.owner_id !== user.id) {
+      return jsonErr(403, '只有房主可以移出成员');
+    }
+    if (targetUserId === user.id) {
+      return jsonErr(400, '不能移出房主本人');
+    }
+    if (!targetMember) {
+      return jsonErr(404, '该成员不在当前房间内');
+    }
+    if ((validTx?.count || 0) > 0 || roundScore(targetMember.score) !== 0) {
+      return jsonErr(400, '该成员已有有效记分记录，不可移出');
+    }
+
+    const statements: D1PreparedStatement[] = [
+      c.env.DB.prepare('DELETE FROM room_users WHERE room_id = ? AND user_id = ?').bind(roomId, targetUserId),
+      c.env.DB.prepare('UPDATE rooms SET version = version + 1 WHERE id = ?').bind(roomId)
+    ];
+
+    // 若是虚拟牌友且无任何历史流水引用，顺带清理其虚拟账号记录
+    if (targetMember.is_guest === 1 && (anyTx?.count || 0) === 0) {
+      statements.push(
+        c.env.DB.prepare('DELETE FROM users WHERE id = ? AND COALESCE(is_guest, 0) = 1').bind(targetUserId)
+      );
+    }
+
+    await c.env.DB.batch(statements);
+    await broadcastRoomUpdate(roomId, c.env.DB, c.env.ROOM_DO);
+
+    return jsonOk({ success: true });
+  } catch (err) {
+    return handleRouteError(err, '移出成员失败');
+  }
+});
+
+// 9.5 房主转让房主身份给房内另一名真实微信玩家
+roomRoutes.post('/api/room/transfer-owner', async (c) => {
+  try {
+    await ensureSchema(c.env.DB);
+    const user = await authenticateUser(c.req.raw, c.env.DB);
+    const body = await c.req.json().catch(() => ({} as Record<string, unknown>));
+    const roomId = parsePositiveInt(body.room_id);
+    const targetUserId = parsePositiveInt(body.target_user_id);
+
+    if (!roomId || !targetUserId) {
+      return jsonErr(400, '缺少有效的房间或成员参数');
+    }
+
+    const [room, targetMember] = await Promise.all([
+      c.env.DB.prepare('SELECT id, owner_id, status FROM rooms WHERE id = ?').bind(roomId).first<RoomRow>(),
+      c.env.DB
+        .prepare(
+          `SELECT ru.user_id, u.nickname, COALESCE(u.is_guest, 0) as is_guest
+           FROM room_users ru
+           JOIN users u ON ru.user_id = u.id
+           WHERE ru.room_id = ? AND ru.user_id = ?`
+        )
+        .bind(roomId, targetUserId)
+        .first<{ user_id: number; nickname: string; is_guest: number }>()
+    ]);
+
+    if (!room) {
+      return jsonErr(404, '房间不存在');
+    }
+    if (room.status === 1) {
+      return jsonErr(403, '房间已结算，不可转让房主');
+    }
+    if (room.owner_id !== user.id) {
+      return jsonErr(403, '只有当前房主可以转让房主身份');
+    }
+    if (targetUserId === user.id) {
+      return jsonErr(400, '您已经是当前房主');
+    }
+    if (!targetMember) {
+      return jsonErr(404, '目标玩家不在当前房间内');
+    }
+    if (targetMember.is_guest === 1) {
+      return jsonErr(400, '不能将房主转让给虚拟牌友，请选择真实微信玩家');
+    }
+
+    const res = await c.env.DB
+      .prepare('UPDATE rooms SET owner_id = ?, version = version + 1 WHERE id = ? AND owner_id = ? AND status = 0')
+      .bind(targetUserId, roomId, user.id)
+      .run();
+
+    if (!res.meta || res.meta.changes === 0) {
+      return jsonErr(409, '房主状态已变更，请刷新重试');
+    }
+
+    await broadcastRoomUpdate(roomId, c.env.DB, c.env.ROOM_DO);
+    return jsonOk({ success: true, new_owner_id: targetUserId, new_owner_nickname: targetMember.nickname });
+  } catch (err) {
+    return handleRouteError(err, '转让房主失败');
   }
 });
 
@@ -823,7 +1090,7 @@ roomRoutes.get('/api/room/ws', async (c) => {
   let user: { id: number; status?: number } | null = null;
   try {
     user = await c.env.DB
-      .prepare('SELECT id, status FROM users WHERE openid = ? AND id > 0')
+      .prepare('SELECT id, status FROM users WHERE openid = ? AND id > 0 AND COALESCE(is_guest, 0) = 0')
       .bind(token)
       .first<{ id: number; status?: number }>();
   } catch {

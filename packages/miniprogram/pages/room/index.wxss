@@ -1240,3 +1240,261 @@
 .copy-bill-btn:active {
   background: rgba(11, 155, 119, 0.15);
 }
+
+/* 房主三键紧凑样式 & 虚拟牌友按钮 */
+.action-btn-compact {
+  font-size: 25rpx;
+  height: 76rpx;
+  border-radius: 18rpx;
+}
+
+.btn-purple-shadow {
+  background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
+  box-shadow: 0 8rpx 20rpx rgba(99, 102, 241, 0.18);
+}
+
+/* 成员管理胶囊按钮 */
+.manage-action {
+  background: rgba(0, 150, 199, 0.08);
+  border: 1px solid rgba(0, 150, 199, 0.18);
+  border-radius: 999rpx;
+  padding: 6rpx 16rpx;
+  margin-right: 12rpx;
+}
+
+.manage-text {
+  font-size: 22rpx;
+  color: #0096c7;
+  font-weight: 600;
+}
+
+/* 虚拟游客标识与头像样式 */
+.guest-badge {
+  position: absolute;
+  top: -12rpx;
+  left: 50%;
+  transform: translateX(-50%);
+  background: linear-gradient(135deg, #ede9fe 0%, #ddd6fe 100%);
+  color: #5b21b6;
+  font-size: 16rpx;
+  font-weight: bold;
+  padding: 2rpx 10rpx;
+  border-radius: 8rpx;
+  z-index: 10;
+  box-shadow: 0 2rpx 6rpx rgba(139, 92, 246, 0.2);
+  white-space: nowrap;
+}
+
+.avatar-guest {
+  border-color: rgba(139, 92, 246, 0.45) !important;
+  box-shadow: 0 4rpx 10rpx rgba(139, 92, 246, 0.16) !important;
+}
+
+.guest-avatar-text {
+  background: linear-gradient(135deg, #f3e8ff 0%, #ddd6fe 100%) !important;
+  color: #6d28d9 !important;
+}
+
+/* 记分弹窗代记分切换 Tab 与出/得分人选择器 */
+.proxy-mode-tabs {
+  background: rgba(0, 0, 0, 0.04);
+  border-radius: 14rpx;
+  padding: 6rpx;
+  margin-bottom: 20rpx;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.proxy-mode-tab {
+  flex: 1;
+  text-align: center;
+  padding: 12rpx 0;
+  border-radius: 10rpx;
+  font-size: 25rpx;
+  font-weight: 500;
+  color: #596c68;
+  transition: all 0.2s ease;
+}
+
+.proxy-mode-tab.active {
+  background: #ffffff;
+  color: #0b9b77;
+  font-weight: 700;
+  box-shadow: 0 2rpx 10rpx rgba(11, 40, 34, 0.08);
+}
+
+.proxy-selector-box {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  width: 100%;
+  margin-bottom: 20rpx;
+  box-sizing: border-box;
+}
+
+.proxy-selector-label {
+  font-size: 24rpx;
+  color: #596c68;
+  font-weight: 600;
+  white-space: nowrap;
+  margin-right: 12rpx;
+  flex-shrink: 0;
+}
+
+.proxy-chip-scroll {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.proxy-chip-row {
+  display: inline-flex;
+  gap: 12rpx;
+  padding: 4rpx 2rpx;
+}
+
+.proxy-chip {
+  padding: 10rpx 22rpx;
+  border-radius: 999rpx;
+  font-size: 24rpx;
+  color: #596c68;
+  background: #f1f5f4;
+  border: 1px solid rgba(11, 40, 34, 0.08);
+  flex-shrink: 0;
+}
+
+.proxy-chip.active {
+  background: rgba(11, 155, 119, 0.12);
+  color: #0b9b77;
+  border-color: #0b9b77;
+  font-weight: 700;
+}
+
+/* 添加虚拟牌友弹窗 */
+.guest-popup-desc {
+  font-size: 24rpx;
+  color: #809a96;
+  line-height: 1.5;
+  margin-bottom: 24rpx;
+  text-align: center;
+}
+
+/* 成员管理弹窗 */
+.member-popup-sub {
+  font-size: 23rpx;
+  color: #809a96;
+  text-align: center;
+  margin-bottom: 24rpx;
+}
+
+.member-list-scroll {
+  max-height: 46vh;
+  width: 100%;
+}
+
+.member-row {
+  padding: 18rpx 8rpx;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.05);
+  gap: 16rpx;
+}
+
+.member-row:last-child {
+  border-bottom: none;
+}
+
+.member-avatar-box {
+  width: 72rpx;
+  height: 72rpx;
+  border-radius: 50%;
+  overflow: hidden;
+  border: 2px solid rgba(0, 150, 199, 0.22);
+  margin-right: 18rpx;
+  flex-shrink: 0;
+}
+
+.member-name {
+  font-size: 28rpx;
+  font-weight: 700;
+  color: #1e2a27;
+  max-width: 220rpx;
+}
+
+.member-tag {
+  font-size: 18rpx;
+  font-weight: 600;
+  padding: 2rpx 10rpx;
+  border-radius: 6rpx;
+  margin-left: 8rpx;
+  flex-shrink: 0;
+}
+
+.tag-owner {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.tag-me {
+  background: rgba(11, 155, 119, 0.12);
+  color: #0b9b77;
+}
+
+.tag-guest {
+  background: #ede9fe;
+  color: #6d28d9;
+}
+
+.member-score-sub {
+  font-size: 22rpx;
+  color: #809a96;
+  margin-top: 4rpx;
+}
+
+.member-actions {
+  gap: 10rpx;
+  flex-shrink: 0;
+}
+
+.member-mini-btn {
+  padding: 8rpx 16rpx;
+  border-radius: 10rpx;
+  font-size: 22rpx;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.btn-proxy {
+  background: rgba(99, 102, 241, 0.1);
+  color: #4f46e5;
+  border: 1px solid rgba(99, 102, 241, 0.25);
+}
+
+.btn-transfer {
+  background: rgba(0, 150, 199, 0.1);
+  color: #0077b6;
+  border: 1px solid rgba(0, 150, 199, 0.25);
+}
+
+.btn-kick {
+  background: rgba(238, 10, 36, 0.08);
+  color: #ee0a24;
+  border: 1px solid rgba(238, 10, 36, 0.22);
+}
+
+.member-muted-tip {
+  font-size: 22rpx;
+  color: #9fb2ae;
+  padding: 0 8rpx;
+}
+
+.member-leave-footer {
+  margin-top: 28rpx;
+  width: 100%;
+}
+
+.leave-disabled-tip {
+  padding: 18rpx 24rpx;
+  border-radius: 14rpx;
+  background: #f4f7f6;
+  font-size: 24rpx;
+  color: #809a96;
+}

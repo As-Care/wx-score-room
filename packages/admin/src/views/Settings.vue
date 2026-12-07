@@ -25,8 +25,8 @@
 
           <!-- Section 2: 安全限制 -->
           <div class="settings-section glass-panel">
-            <h3 class="section-title">🔒 平台安全与限制</h3>
-            <p class="section-desc">限制单个用户的活跃资源，防止出现恶意建房等滥用服务器资源的行为。</p>
+            <h3 class="section-title">🔒 平台安全与自动化策略</h3>
+            <p class="section-desc">控制单用户活跃资源上限，以及空置/不活跃房间的自动清理与自动结算时间阈值。</p>
             <a-form-item field="max_active_rooms" label="单用户最大活跃房间数">
               <a-input-number
                 v-model="form.max_active_rooms"
@@ -39,6 +39,34 @@
                 <div>当房主拥有的进行中房间数达到此限制时，将无法创建新房间，直至历史房间结算。</div>
               </template>
             </a-form-item>
+
+            <div class="timeout-grid">
+              <a-form-item field="single_room_expire_minutes" label="单人空房超时清理时间（分钟）">
+                <a-input-number
+                  v-model="form.single_room_expire_minutes"
+                  :min="5"
+                  :max="1440"
+                  placeholder="默认: 30"
+                  class="custom-number-input"
+                />
+                <template #extra>
+                  <div>创建超过该时长且人数 ≤ 1 人的进行中房间将被自动清理释放（范围 5 ~ 1440 分钟）。</div>
+                </template>
+              </a-form-item>
+
+              <a-form-item field="multi_room_auto_settle_minutes" label="多人无活动自动结算 / 清理时间（分钟）">
+                <a-input-number
+                  v-model="form.multi_room_auto_settle_minutes"
+                  :min="10"
+                  :max="1440"
+                  placeholder="默认: 60"
+                  class="custom-number-input"
+                />
+                <template #extra>
+                  <div>多人进行中房间超过该时长无新记分时：有有效流水则自动结算，无任何流水则直接清理删除（范围 10 ~ 1440 分钟）。</div>
+                </template>
+              </a-form-item>
+            </div>
           </div>
 
           <!-- Section 3: 系统维护 -->
@@ -82,6 +110,8 @@ const saving = ref(false);
 const form = reactive({
   announcement: '',
   max_active_rooms: 5,
+  single_room_expire_minutes: 30,
+  multi_room_auto_settle_minutes: 60,
   maintenance_mode: false
 });
 
@@ -91,6 +121,8 @@ const fetchConfig = async () => {
     const data = await apiRequest('/api/admin/config');
     form.announcement = data.announcement || '';
     form.max_active_rooms = parseInt(data.max_active_rooms || '5', 10) || 5;
+    form.single_room_expire_minutes = parseInt(data.single_room_expire_minutes || '30', 10) || 30;
+    form.multi_room_auto_settle_minutes = parseInt(data.multi_room_auto_settle_minutes || '60', 10) || 60;
     form.maintenance_mode = data.maintenance_mode === '1';
   } catch (err) {
     Message.error(err.message || '获取配置失败');
@@ -101,8 +133,19 @@ const fetchConfig = async () => {
 
 const handleSave = async () => {
   const maxRooms = Number(form.max_active_rooms);
+  const singleExpire = Number(form.single_room_expire_minutes);
+  const multiAutoSettle = Number(form.multi_room_auto_settle_minutes);
+
   if (!Number.isInteger(maxRooms) || maxRooms < 1 || maxRooms > 50) {
     Message.warning('单用户最大活跃房间数需在 1 ~ 50 之间');
+    return;
+  }
+  if (!Number.isInteger(singleExpire) || singleExpire < 5 || singleExpire > 1440) {
+    Message.warning('单人空房超时清理时间需在 5 ~ 1440 分钟之间');
+    return;
+  }
+  if (!Number.isInteger(multiAutoSettle) || multiAutoSettle < 10 || multiAutoSettle > 1440) {
+    Message.warning('多人无活动自动结算/清理时间需在 10 ~ 1440 分钟之间');
     return;
   }
 
@@ -113,6 +156,8 @@ const handleSave = async () => {
       body: {
         announcement: form.announcement,
         max_active_rooms: String(maxRooms),
+        single_room_expire_minutes: String(singleExpire),
+        multi_room_auto_settle_minutes: String(multiAutoSettle),
         maintenance_mode: form.maintenance_mode ? '1' : '0'
       }
     });
@@ -197,6 +242,18 @@ body[arco-theme='dark'] .section-desc {
 .custom-number-input,
 .custom-switch-input {
   border-radius: 8px;
+}
+
+.timeout-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+}
+
+@media (max-width: 768px) {
+  .timeout-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .warning-text {

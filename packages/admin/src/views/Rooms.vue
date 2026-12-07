@@ -159,77 +159,180 @@
       />
     </div>
 
-    <!-- Modal for Transactions -->
-    <a-modal
-      v-model:visible="modalVisible"
-      :title="`📜 房间 [${selectedRoomCode}] 记账流水明细`"
-      width="1060px"
+    <!-- Room Detail Drawer (积分榜 + 极简结算方案 + 记账流水 + 导出 CSV) -->
+    <a-drawer
+      v-model:visible="drawerVisible"
+      :width="920"
       :footer="false"
-      class="custom-modal"
+      unmount-on-close
+      class="room-detail-drawer"
     >
+      <template #title>
+        <div class="drawer-title-row">
+          <span>📜 房间 [{{ selectedRoomCode }}] 对账详情</span>
+          <a-tag v-if="detailRoom" :color="detailRoom.status === 1 ? 'red' : 'green'" size="small" style="margin-left: 10px">
+            {{ detailRoom.status === 1 ? '已结算' : '进行中' }}
+          </a-tag>
+          <a-button
+            v-if="!txLoading && detailRoom"
+            type="primary"
+            size="small"
+            style="margin-left: auto; margin-right: 18px"
+            @click="handleExportCsv"
+          >
+            <template #icon><icon-download /></template>
+            导出 CSV
+          </a-button>
+        </div>
+      </template>
+
       <div v-if="txLoading" class="modal-loading flex-center">
         <a-spin :size="36" />
       </div>
-      <div v-else>
-        <a-table :data="transactions" :pagination="false" :bordered="false" class="modal-table">
-          <template #columns>
-            <a-table-column title="局数" data-index="round_name" :width="90">
-              <template #cell="{ record }">
-                <span :class="['round-badge', { 'round-undone': record.is_undone === 1 }]">{{ record.round_name }}</span>
-              </template>
-            </a-table-column>
-            <a-table-column title="出分人 (扣分)" :width="140">
-              <template #cell="{ record }">
-                <span :class="{ 'undone-text': record.is_undone === 1 }">{{ record.from_nickname }}</span>
-              </template>
-            </a-table-column>
-            <a-table-column title="方向" :width="70">
-              <template #cell>
-                <span class="tx-arrow">➔</span>
-              </template>
-            </a-table-column>
-            <a-table-column title="得分人 (加分)" :width="140">
-              <template #cell="{ record }">
-                <span :class="{ 'undone-text': record.is_undone === 1 }">{{ record.to_nickname }}</span>
-              </template>
-            </a-table-column>
-            <a-table-column title="分值" :width="110">
-              <template #cell="{ record }">
-                <span :class="['score-val', record.is_undone === 1 ? 'undone-text' : 'score-active']">{{ formatScore(record.amount) }} 分</span>
-              </template>
-            </a-table-column>
-            <a-table-column title="已扣茶水" :width="120">
-              <template #cell="{ record }">
-                <span :class="{ 'undone-text': record.is_undone === 1 }">{{ record.tea_deducted > 0 ? formatScore(record.tea_deducted) + ' 分' : '—' }}</span>
-              </template>
-            </a-table-column>
-            <a-table-column title="状态" :width="110">
-              <template #cell="{ record }">
-                <a-tag :color="record.is_undone === 1 ? 'gray' : 'green'">
-                  {{ record.is_undone === 1 ? '已撤销' : '生效中' }}
-                </a-tag>
-              </template>
-            </a-table-column>
-            <a-table-column title="记账时间" :width="170">
-              <template #cell="{ record }">
-                <span class="time-text">{{ formatTime(record.created_at) }}</span>
-              </template>
-            </a-table-column>
-          </template>
-        </a-table>
-        <div v-if="transactions.length === 0" class="empty-tx flex-center">
-          <a-empty description="该房间暂无记分记录" />
+      <div v-else class="drawer-body">
+        <!-- 概览信息条 -->
+        <div v-if="detailRoom" class="detail-meta-bar">
+          <div class="meta-chip">房主：<strong>{{ detailRoom.owner_nickname }}</strong></div>
+          <div class="meta-chip">人数：<strong>{{ detailPlayers.length }} 人</strong></div>
+          <div class="meta-chip">有效笔数：<strong>{{ validTxCount }} 笔</strong></div>
+          <div class="meta-chip">
+            茶水：
+            <strong v-if="detailRoom.total_tea_money > 0">
+              {{ formatScore(detailRoom.accumulated_tea_money) }} / {{ formatScore(detailRoom.total_tea_money) }} 分
+            </strong>
+            <span v-else class="text-muted">未开启</span>
+          </div>
+          <div class="meta-chip">创建：<span>{{ formatTime(detailRoom.created_at) }}</span></div>
+        </div>
+
+        <!-- 顶部双栏：玩家积分榜 + 极简结算方案 -->
+        <div class="detail-top-grid">
+          <!-- 1. 玩家积分榜 -->
+          <div class="detail-card">
+            <div class="detail-card-header">
+              <span class="detail-card-title">🏆 玩家积分榜</span>
+              <span class="detail-card-sub">按当前 / 最终得分排序</span>
+            </div>
+            <div v-if="detailPlayers.length > 0" class="scoreboard-list">
+              <div v-for="(p, idx) in detailPlayers" :key="p.user_id" class="scoreboard-row">
+                <div class="scoreboard-left">
+                  <span :class="['rank-pill', idx === 0 ? 'rank-1' : idx === 1 ? 'rank-2' : idx === 2 ? 'rank-3' : '']">
+                    {{ idx + 1 }}
+                  </span>
+                  <span class="player-name">{{ p.nickname }}</span>
+                  <a-tag v-if="detailRoom && p.user_id === detailRoom.owner_id" color="gold" size="small">房主</a-tag>
+                  <a-tag v-if="p.is_guest === 1" color="arcoblue" size="small">游客</a-tag>
+                </div>
+                <span :class="['scoreboard-score', p.score > 0 ? 'win-color' : p.score < 0 ? 'loss-color' : 'zero-color']">
+                  {{ p.score > 0 ? '+' : '' }}{{ formatScore(p.score) }} 分
+                </span>
+              </div>
+            </div>
+            <a-empty v-else description="暂无玩家数据" />
+          </div>
+
+          <!-- 2. 极简结算方案 -->
+          <div class="detail-card">
+            <div class="detail-card-header">
+              <span class="detail-card-title">⚖️ 极简结算方案</span>
+              <div v-if="detailRoom && detailRoom.accumulated_tea_money > 0" class="tea-recipient-select">
+                <span class="tea-select-label">茶水代收：</span>
+                <a-select
+                  v-model="selectedTeaRecipientId"
+                  size="mini"
+                  style="width: 130px"
+                  placeholder="不结算"
+                  allow-clear
+                >
+                  <a-option v-for="p in detailPlayers" :key="p.user_id" :value="p.user_id">
+                    {{ p.nickname }}
+                  </a-option>
+                </a-select>
+              </div>
+            </div>
+            <div v-if="settleSchemes.length > 0" class="scheme-list">
+              <div v-for="(s, idx) in settleSchemes" :key="idx" class="scheme-row">
+                <div class="scheme-flow">
+                  <span class="scheme-from">{{ s.from }}</span>
+                  <span class="tx-arrow">➔</span>
+                  <span class="scheme-to">{{ s.to }}</span>
+                </div>
+                <span class="scheme-amount">{{ formatScore(s.amount) }} 分</span>
+              </div>
+            </div>
+            <div v-else class="empty-scheme">
+              <span class="text-muted">当前各方分值已平账，无需转账</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 3. 记账流水明细 -->
+        <div class="detail-card" style="margin-top: 16px">
+          <div class="detail-card-header">
+            <span class="detail-card-title">📜 记账流水明细</span>
+            <span class="detail-card-sub">共 {{ transactions.length }} 条记录</span>
+          </div>
+          <a-table :data="transactions" :pagination="false" :bordered="false" class="modal-table">
+            <template #columns>
+              <a-table-column title="局数" data-index="round_name" :width="80">
+                <template #cell="{ record }">
+                  <span :class="['round-badge', { 'round-undone': record.is_undone === 1 }]">{{ record.round_name }}</span>
+                </template>
+              </a-table-column>
+              <a-table-column title="出分人 (扣分)" :width="130">
+                <template #cell="{ record }">
+                  <span :class="{ 'undone-text': record.is_undone === 1 }">{{ record.from_nickname }}</span>
+                </template>
+              </a-table-column>
+              <a-table-column title="方向" :width="60">
+                <template #cell>
+                  <span class="tx-arrow">➔</span>
+                </template>
+              </a-table-column>
+              <a-table-column title="得分人 (加分)" :width="130">
+                <template #cell="{ record }">
+                  <span :class="{ 'undone-text': record.is_undone === 1 }">{{ record.to_nickname }}</span>
+                </template>
+              </a-table-column>
+              <a-table-column title="分值" :width="100">
+                <template #cell="{ record }">
+                  <span :class="['score-val', record.is_undone === 1 ? 'undone-text' : 'score-active']">{{ formatScore(record.amount) }} 分</span>
+                </template>
+              </a-table-column>
+              <a-table-column title="已扣茶水" :width="100">
+                <template #cell="{ record }">
+                  <span :class="{ 'undone-text': record.is_undone === 1 }">{{ record.tea_deducted > 0 ? formatScore(record.tea_deducted) + ' 分' : '—' }}</span>
+                </template>
+              </a-table-column>
+              <a-table-column title="状态" :width="90">
+                <template #cell="{ record }">
+                  <a-tag :color="record.is_undone === 1 ? 'gray' : 'green'">
+                    {{ record.is_undone === 1 ? '已撤销' : '生效中' }}
+                  </a-tag>
+                </template>
+              </a-table-column>
+              <a-table-column title="记账时间" :width="160">
+                <template #cell="{ record }">
+                  <span class="time-text">{{ formatTime(record.created_at) }}</span>
+                </template>
+              </a-table-column>
+            </template>
+          </a-table>
+          <div v-if="transactions.length === 0" class="empty-tx flex-center">
+            <a-empty description="该房间暂无记分记录" />
+          </div>
         </div>
       </div>
-    </a-modal>
+    </a-drawer>
   </div>
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import { Message, Modal } from '@arco-design/web-vue';
 import { apiRequest } from '../utils/request';
 import { formatScore, formatTime } from '../utils/format';
+import { calculateSettleSchemes } from '../utils/settle';
 
 const list = ref([]);
 const total = ref(0);
@@ -305,23 +408,43 @@ const fetchRooms = async () => {
   }
 };
 
-const modalVisible = ref(false);
+const drawerVisible = ref(false);
 const txLoading = ref(false);
+const detailRoom = ref(null);
+const detailPlayers = ref([]);
 const transactions = ref([]);
 const selectedRoomCode = ref('');
+const selectedTeaRecipientId = ref(undefined);
+
+const validTxCount = computed(() => transactions.value.filter((t) => t.is_undone !== 1).length);
+
+const settleSchemes = computed(() => {
+  if (!detailRoom.value) return [];
+  const recipientId =
+    selectedTeaRecipientId.value === undefined || selectedTeaRecipientId.value === ''
+      ? null
+      : selectedTeaRecipientId.value;
+  return calculateSettleSchemes(detailPlayers.value, detailRoom.value.accumulated_tea_money, recipientId);
+});
 
 const showTransactions = async (room) => {
   selectedRoomCode.value = room.room_code;
-  modalVisible.value = true;
+  drawerVisible.value = true;
   txLoading.value = true;
+  detailRoom.value = null;
+  detailPlayers.value = [];
   transactions.value = [];
+  selectedTeaRecipientId.value = undefined;
 
   try {
-    const rows = await apiRequest('/api/admin/room/transactions', {
+    const detail = await apiRequest('/api/admin/room/detail', {
       params: { room_id: room.id }
     });
+    detailRoom.value = detail.room || room;
+    detailPlayers.value = detail.players || [];
+
     // 与小程序一致：按时间正序给生效流水分配局数 R1, R2...，已撤销显示 —
-    const formatted = (rows || []).map((t) => ({ ...t }));
+    const formatted = (detail.transactions || []).map((t) => ({ ...t }));
     let roundCounter = 0;
     for (let i = formatted.length - 1; i >= 0; i--) {
       if (formatted[i].is_undone !== 1) {
@@ -333,10 +456,74 @@ const showTransactions = async (room) => {
     }
     transactions.value = formatted;
   } catch (err) {
-    Message.error(err.message || '获取流水失败');
+    Message.error(err.message || '获取房间详情失败');
   } finally {
     txLoading.value = false;
   }
+};
+
+const escapeCsv = (val) => {
+  const str = String(val ?? '');
+  if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+};
+
+const handleExportCsv = () => {
+  if (!detailRoom.value) return;
+  const r = detailRoom.value;
+  const rows = [];
+
+  rows.push(['房间对账单导出']);
+  rows.push(['房间号', r.room_code, '状态', r.status === 1 ? '已结算' : '进行中', '房主', r.owner_nickname || '']);
+  rows.push(['创建时间', formatTime(r.created_at), '累计茶水', formatScore(r.accumulated_tea_money), '总茶水上限', formatScore(r.total_tea_money)]);
+  rows.push([]);
+
+  rows.push(['【玩家积分榜】']);
+  rows.push(['排名', '昵称', '身份', '得分']);
+  detailPlayers.value.forEach((p, idx) => {
+    const role = p.user_id === r.owner_id ? '房主' : p.is_guest === 1 ? '虚拟牌友' : '玩家';
+    rows.push([idx + 1, p.nickname, role, formatScore(p.score)]);
+  });
+  rows.push([]);
+
+  rows.push(['【极简结算方案】']);
+  if (settleSchemes.value.length > 0) {
+    rows.push(['出分方', '收分方', '分值']);
+    settleSchemes.value.forEach((s) => {
+      rows.push([s.from, s.to, formatScore(s.amount)]);
+    });
+  } else {
+    rows.push(['当前各方已平账，无需转账']);
+  }
+  rows.push([]);
+
+  rows.push(['【记账流水明细】']);
+  rows.push(['局数', '出分人', '得分人', '分值', '扣除茶水', '状态', '记账时间']);
+  transactions.value.forEach((t) => {
+    rows.push([
+      t.round_name,
+      t.from_nickname,
+      t.to_nickname,
+      formatScore(t.amount),
+      t.tea_deducted > 0 ? formatScore(t.tea_deducted) : '0',
+      t.is_undone === 1 ? '已撤销' : '生效中',
+      formatTime(t.created_at)
+    ]);
+  });
+
+  const csvContent = '\uFEFF' + rows.map((line) => line.map(escapeCsv).join(',')).join('\r\n');
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `房间_${r.room_code}_对账单.csv`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+  Message.success('CSV 对账单已导出');
 };
 
 const handleForceSettle = async (room) => {
@@ -358,7 +545,7 @@ const handleForceSettle = async (room) => {
 const confirmCleanupExpired = () => {
   Modal.confirm({
     title: '确认清理过期房间',
-    content: '将永久删除所有创建超过 30 分钟且人数 ≤ 1 人的进行中空置房间（包含其关联流水与成员记录），此操作不可恢复，是否继续？',
+    content: '将永久删除所有已超过系统设定超时时间且人数 ≤ 1 人的进行中空置房间（包含其关联流水与成员记录），此操作不可恢复，是否继续？',
     okText: '确认清理',
     cancelText: '取消',
     okButtonProps: { status: 'warning' },
@@ -570,5 +757,169 @@ body[arco-theme='dark'] .time-text {
 :deep(.modal-table .arco-table-th-title),
 :deep(.modal-table .arco-table-cell) {
   white-space: nowrap !important;
+}
+
+.drawer-title-row {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  font-weight: 700;
+}
+
+.drawer-body {
+  padding-bottom: 24px;
+}
+
+.detail-meta-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+  padding: 12px 16px;
+  border-radius: 10px;
+  background: rgba(11, 155, 119, 0.06);
+  border: 1px solid rgba(11, 155, 119, 0.14);
+  margin-bottom: 16px;
+  font-size: 13px;
+}
+
+.detail-top-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+@media (max-width: 768px) {
+  .detail-top-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.detail-card {
+  border: 1px solid var(--color-neutral-3, #e5e6eb);
+  border-radius: 12px;
+  padding: 14px 16px;
+  background: var(--color-bg-2, #fff);
+}
+
+.detail-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.detail-card-title {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.detail-card-sub {
+  font-size: 12px;
+  color: #86909c;
+}
+
+.scoreboard-list,
+.scheme-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.scoreboard-row,
+.scheme-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--color-fill-1, #f7f8fa);
+}
+
+.scoreboard-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.rank-pill {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 700;
+  background: #e5e6eb;
+  color: #4e5969;
+  flex-shrink: 0;
+}
+
+.rank-pill.rank-1 {
+  background: linear-gradient(135deg, #ffd700, #ffa500);
+  color: #fff;
+}
+
+.rank-pill.rank-2 {
+  background: linear-gradient(135deg, #d9d9d9, #a6a6a6);
+  color: #fff;
+}
+
+.rank-pill.rank-3 {
+  background: linear-gradient(135deg, #e8a87c, #c38d9e);
+  color: #fff;
+}
+
+.player-name {
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.scoreboard-score {
+  font-weight: 700;
+  font-size: 14px;
+}
+
+.zero-color {
+  color: #86909c;
+}
+
+.tea-recipient-select {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tea-select-label {
+  font-size: 12px;
+  color: #86909c;
+}
+
+.scheme-flow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.scheme-from {
+  color: #e53e3e;
+}
+
+.scheme-to {
+  color: #0b9b77;
+}
+
+.scheme-amount {
+  font-weight: 700;
+  color: #165dff;
+  font-size: 14px;
+}
+
+.empty-scheme {
+  padding: 28px 0;
+  text-align: center;
 }
 </style>
