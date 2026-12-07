@@ -12,21 +12,24 @@
   };
 </wxs>
 <view class="page-container room-page {{roomStatus === 1 ? 'room-page-scrollable' : ''}}" bindtap="onPageTouch">
-  <!-- 自定义高端导航栏（内置紧凑实时连接状态胶囊） -->
+  <!-- 自定义高端导航栏 -->
   <view class="custom-navbar" style="height: {{statusBarHeight + navBarHeight}}px; padding-top: {{statusBarHeight}}px;">
     <view class="navbar-back flex-center" bindtap="goBack">
       <van-icon name="arrow-left" color="#1e2a27" size="18px" />
     </view>
-    <view class="navbar-title">🏠 {{roomCode}}</view>
-    <view class="nav-ws-pill flex-row align-center" wx:if="{{roomInfo.status !== 1}}" catchtap="wakeUpConnection">
-      <view class="status-indicator-dot {{wsStatusClass}}"></view>
-      <text class="nav-ws-text">{{wsStatusClass === 'green' ? '实时' : (wsStatusClass === 'yellow' ? '重连中' : '休眠·点击唤醒')}}</text>
-    </view>
+    <view class="navbar-title">🏠 房间: {{roomCode}}</view>
   </view>
 
-  <view class="content-wrapper" style="padding-top: {{statusBarHeight + navBarHeight + 6}}px;">
-    <!-- 房间头部看板：开启茶水展示完整进度，未开启茶水折叠为紧凑单行，把更多空间留给流水账单 -->
-    <view class="glass-card room-header-card" wx:if="{{roomInfo.total_tea_money > 0 || roomInfo.accumulated_tea_money > 0}}">
+  <view class="content-wrapper" style="padding-top: {{statusBarHeight + navBarHeight + 10}}px;">
+
+    <!-- 实时同步长连接状态灯指示条 -->
+    <view class="connection-status-bar flex-row align-center" wx:if="{{roomInfo.status !== 1}}" catchtap="wakeUpConnection">
+      <view class="status-indicator-dot {{wsStatusClass}}"></view>
+      <text class="status-indicator-text">{{wsStatusText}}</text>
+    </view>
+
+    <!-- 房间头部看板 (茶水钱和状态) -->
+    <view class="glass-card room-header-card">
       <view class="justify-between align-center">
         <view class="flex-column">
           <view class="flex-row align-center">
@@ -34,7 +37,7 @@
             <text class="tea-mode-desc" wx:if="{{roomInfo.tea_money_per_tx > 0}}">{{roomInfo.tea_mode === 1 ? '（按百分比：' + roomInfo.tea_money_per_tx + '%）' : '（固定金额：' + roomInfo.tea_money_per_tx + '分）'}}</text>
             <text class="tea-mode-desc" wx:else>（未设置）</text>
           </view>
-          <view class="tea-stats" style="margin-top: 8rpx;">
+          <view class="tea-stats" style="margin-top: 10rpx;">
             <text class="tea-current">{{roomInfo.accumulated_tea_money || 0}}</text>
             <text class="tea-slash">/</text>
             <text class="tea-total">{{roomInfo.total_tea_money || 0}} 分</text>
@@ -42,8 +45,8 @@
         </view>
         
         <view class="header-actions flex-column">
-          <van-button size="normal" custom-class="btn-outline" custom-style="width: 170rpx; height: 60rpx; line-height: 58rpx; font-size: 24rpx; font-weight: 500; border-radius: 12rpx; white-space: nowrap;" bindtap="showTeaPopup" wx:if="{{roomInfo.status !== 1}}">设置茶水</van-button>
-          <van-button size="normal" custom-class="btn-green" custom-style="width: 170rpx; height: 60rpx; line-height: 58rpx; font-size: 24rpx; font-weight: 500; border-radius: 12rpx; margin-top: 14rpx; white-space: nowrap;" wx:if="{{isOwner && roomInfo.status === 0}}" bindtap="confirmSettleRoom">结算游戏</van-button>
+          <van-button size="normal" custom-class="btn-outline" custom-style="width: 170rpx; height: 62rpx; line-height: 60rpx; font-size: 24rpx; font-weight: 500; border-radius: 12rpx; white-space: nowrap;" bindtap="showTeaPopup" wx:if="{{roomInfo.status !== 1}}">设置茶水</van-button>
+          <van-button size="normal" custom-class="btn-green" custom-style="width: 170rpx; height: 62rpx; line-height: 60rpx; font-size: 24rpx; font-weight: 500; border-radius: 12rpx; margin-top: 16rpx; white-space: nowrap;" wx:if="{{isOwner && roomInfo.status === 0}}" bindtap="confirmSettleRoom">结算游戏</van-button>
         </view>
       </view>
 
@@ -57,18 +60,6 @@
       <view class="tea-completed-badge flex-center" wx:if="{{roomInfo.total_tea_money > 0 && roomInfo.accumulated_tea_money >= roomInfo.total_tea_money}}">
         <van-icon name="success" size="14px" style="margin-right: 6rpx;" />
         <text>茶水已收齐！</text>
-      </view>
-    </view>
-
-    <!-- 未开启茶水时的紧凑单行看板 -->
-    <view class="glass-card room-header-compact flex-row justify-between align-center" wx:elif="{{roomInfo.status !== 1}}">
-      <view class="flex-row align-center">
-        <text class="card-section-title">🍵 茶水金库</text>
-        <text class="tea-mode-desc">未开启</text>
-      </view>
-      <view class="flex-row align-center" style="gap: 14rpx;">
-        <van-button size="normal" custom-class="btn-outline" custom-style="width: 146rpx; height: 58rpx; line-height: 56rpx; font-size: 23rpx; font-weight: 500; border-radius: 12rpx; white-space: nowrap; padding: 0;" bindtap="showTeaPopup">设置茶水</van-button>
-        <van-button size="normal" custom-class="btn-green" custom-style="width: 146rpx; height: 58rpx; line-height: 56rpx; font-size: 23rpx; font-weight: 500; border-radius: 12rpx; white-space: nowrap; padding: 0;" wx:if="{{isOwner && roomInfo.status === 0}}" bindtap="confirmSettleRoom">结算游戏</van-button>
       </view>
     </view>
 

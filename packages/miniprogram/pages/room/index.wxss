@@ -1191,28 +1191,6 @@
   min-width: 0;
 }
 
-/* 顶部导航栏内联实时连接状态胶囊 */
-.nav-ws-pill {
-  margin-left: 16rpx;
-  padding: 4rpx 14rpx;
-  border-radius: 999rpx;
-  background: rgba(0, 0, 0, 0.04);
-  border: 1px solid rgba(0, 0, 0, 0.05);
-}
-
-.nav-ws-text {
-  font-size: 20rpx;
-  color: #596c68;
-  font-weight: 500;
-  line-height: 1.2;
-}
-
-/* 未开启茶水时的紧凑单行看板 */
-.room-header-compact {
-  margin: 14rpx 30rpx 20rpx !important;
-  padding: 20rpx 28rpx !important;
-}
-
 /* 房主小标识 */
 .owner-badge {
   position: absolute;
