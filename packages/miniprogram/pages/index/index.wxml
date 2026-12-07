@@ -52,7 +52,7 @@
         <input type="nickname" class="nickname-input" placeholder="请输入游戏昵称" value="{{nickname}}" bindblur="onNicknameBlur" bindinput="onNicknameInput" />
 
         <!-- 显式保存个人信息按钮，明确提示下次免设置 -->
-        <van-button custom-class="btn-green" custom-style="height: 76rpx; line-height: 76rpx; font-size: 28rpx;" style="width: 80%; margin-top: 22rpx;" block bindtap="saveProfile">保存个人信息</van-button>
+        <van-button custom-class="btn-green" custom-style="height: 84rpx; line-height: 84rpx; font-size: 30rpx;" style="width: 82%; margin-top: 30rpx;" block bindtap="saveProfile">保存个人信息</van-button>
       </view>
     </view>
 
@@ -61,7 +61,7 @@
       <!-- 1. 快捷开房 -->
       <view class="action-card glow-border" bindtap="onCreateRoom">
         <view class="action-icon-box bg-green">
-          <van-icon name="plus" size="24px" color="#ffffff" />
+          <van-icon name="plus" size="26px" color="#ffffff" />
         </view>
         <view class="action-text-box flex-column">
           <text class="action-title">创建房间</text>
@@ -73,7 +73,7 @@
       <!-- 2. 手动输房号 -->
       <view class="action-card" bindtap="showJoinPopup">
         <view class="action-icon-box bg-blue">
-          <van-icon name="edit" size="24px" color="#ffffff" />
+          <van-icon name="edit" size="26px" color="#ffffff" />
         </view>
         <view class="action-text-box flex-column">
           <text class="action-title">输入房号</text>
@@ -85,7 +85,7 @@
       <!-- 3. 扫码进房 -->
       <view class="action-card" bindtap="onScanCode">
         <view class="action-icon-box bg-purple">
-          <van-icon name="qr" size="24px" color="#ffffff" />
+          <van-icon name="qr" size="26px" color="#ffffff" />
         </view>
         <view class="action-text-box flex-column">
           <text class="action-title">扫码加入</text>
