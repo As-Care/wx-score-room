@@ -8,10 +8,6 @@ Page({
     navBarHeight: 44,
     avatarUrl: '',
     nickname: '',
-    activeRoom: null,
-    showProfileModal: false,
-    editAvatarUrl: '',
-    editNickname: '',
     showJoinModal: false,
     roomCodeInput: '',
     inputFocus: false,
@@ -24,7 +20,6 @@ Page({
   },
 
   _submitting: false,
-  _isFirstShow: true,
 
   onLoad: function (options) {
     this.setData({
@@ -39,31 +34,6 @@ Page({
 
   onShow: function () {
     this.fetchSystemConfig();
-    if (this._isFirstShow) {
-      this._isFirstShow = false;
-      return;
-    }
-    // 从房间页或战绩中心返回首页时，静默刷新用户信息与当前进行中房间横幅
-    if (app.globalData.token) {
-      this.refreshUserAndActiveRoom();
-    }
-  },
-
-  refreshUserAndActiveRoom: function () {
-    app.request({
-      url: '/api/user/me',
-      method: 'GET',
-      silent: true
-    }).then((user) => {
-      if (!user) return;
-      app.globalData.userInfo = user;
-      wx.setStorageSync('userInfo', user);
-      this.setData({
-        avatarUrl: user.avatar_url || '',
-        nickname: user.nickname || '',
-        activeRoom: user.active_room || null
-      });
-    }).catch(() => {});
   },
 
   fetchSystemConfig: function () {
@@ -78,6 +48,7 @@ Page({
       });
       app.globalData.maintenanceMode = res.maintenance_mode === 1;
     }).catch((err) => {
+      // 后端尚未部署 /api/config 或网络波动时静默降级，不打扰用户
       console.warn('获取系统配置降级跳过:', err?.message || err);
     });
   },
@@ -114,8 +85,7 @@ Page({
 
           this.setData({
             avatarUrl: user.avatar_url || '',
-            nickname: user.nickname || '',
-            activeRoom: user.active_room || null
+            nickname: user.nickname || ''
           });
           resolve();
         }).catch(() => {
@@ -133,11 +103,11 @@ Page({
       app.login().then((user) => {
         this.setData({
           avatarUrl: user.avatar_url || '',
-          nickname: user.nickname || '',
-          activeRoom: user.active_room || null
+          nickname: user.nickname || ''
         });
         resolve();
       }).catch(() => {
+        // 仅在微信开发者工具本地开发版 (develop) 且无 token 时允许降级假账号，避免正式版/体验版异常时重复创建假用户
         let isDevelop = false;
         try {
           const accountInfo = wx.getAccountInfoSync();
@@ -149,8 +119,7 @@ Page({
           app.login(devToken).then((user) => {
             this.setData({
               avatarUrl: user.avatar_url || '',
-              nickname: user.nickname || '',
-              activeRoom: user.active_room || null
+              nickname: user.nickname || ''
             });
             resolve();
           }).catch(() => resolve());
@@ -180,59 +149,29 @@ Page({
     }
   },
 
-  // 一键回到进行中房间
-  goToActiveRoom: function () {
-    const room = this.data.activeRoom;
-    if (!room) return;
-    wx.navigateTo({
-      url: `/pages/room/index?room_id=${room.id}&room_code=${room.room_code}&is_owner=${room.is_owner ? 'true' : 'false'}`
-    });
-  },
-
-  // 打开修改资料弹窗
-  openProfileModal: function () {
-    if (!this.checkSessionReady()) return;
-    this.setData({
-      showProfileModal: true,
-      editAvatarUrl: this.data.avatarUrl,
-      editNickname: this.data.nickname,
-      keyboardHeight: 0
-    });
-  },
-
-  onCloseProfileModal: function () {
-    this.setData({
-      showProfileModal: false,
-      keyboardHeight: 0
-    });
-  },
-
   onChooseAvatar: function (e) {
     const { avatarUrl } = e.detail;
     uploadAvatarFile(app, avatarUrl)
       .then((onlineUrl) => {
-        this.setData({ editAvatarUrl: onlineUrl });
+        this.setData({ avatarUrl: onlineUrl });
       })
       .catch(() => {});
   },
 
   onNicknameBlur: function (e) {
-    this.setData({
-      editNickname: e.detail.value,
-      keyboardHeight: 0
-    });
+    this.setData({ nickname: e.detail.value });
   },
 
   onNicknameInput: function (e) {
-    this.setData({ editNickname: e.detail.value });
+    this.setData({ nickname: e.detail.value });
   },
 
   saveProfile: function () {
     if (this._submitting) return;
     setTimeout(() => {
       if (!this.checkSessionReady() || this._submitting) return;
-      const nickname = this.data.editNickname ? this.data.editNickname.trim() : '';
-      const avatarUrl = this.data.editAvatarUrl;
+      const nickname = this.data.nickname ? this.data.nickname.trim() : '';
+      const avatarUrl = this.data.avatarUrl;
 
       if (!nickname) {
         wx.showToast({ title: '昵称不能为空', icon: 'none' });
@@ -252,12 +191,6 @@ Page({
       }).then((updatedUser) => {
         app.globalData.userInfo = updatedUser;
         wx.setStorageSync('userInfo', updatedUser);
-        this.setData({
-          nickname: updatedUser.nickname || nickname,
-          avatarUrl: updatedUser.avatar_url || avatarUrl,
-          showProfileModal: false,
-          keyboardHeight: 0
-        });
         wx.showToast({ title: '保存成功', icon: 'success' });
       }).catch((err) => {
         console.error('手动保存个人信息失败', err);
@@ -279,7 +212,6 @@ Page({
     }
     if (!this.checkSessionReady()) return;
     if (!this.data.nickname.trim()) {
-      this.openProfileModal();
       wx.showToast({ title: '请先设置您的昵称', icon: 'none' });
       return;
     }
@@ -333,7 +265,6 @@ Page({
   showJoinPopup: function () {
     if (!this.checkSessionReady()) return;
     if (!this.data.nickname.trim()) {
-      this.openProfileModal();
       wx.showToast({ title: '请先设置您的昵称', icon: 'none' });
       return;
     }
@@ -419,7 +350,6 @@ Page({
   onScanCode: function () {
     if (!this.checkSessionReady()) return;
     if (!this.data.nickname.trim()) {
-      this.openProfileModal();
       wx.showToast({ title: '请先设置您的昵称', icon: 'none' });
       return;
     }

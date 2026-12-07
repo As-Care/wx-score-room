@@ -6,52 +6,45 @@
 
   <!-- 页面主内容，防止被导航栏遮挡 -->
   <view class="content-wrapper" style="padding-top: {{statusBarHeight + navBarHeight}}px;">
-
+    
     <!-- 平台公告 -->
     <view class="announcement-banner flex-row align-center" wx:if="{{ announcement }}">
       <van-icon name="volume-o" size="16px" color="#e29578" style="margin-right: 12rpx; flex-shrink: 0;" />
       <text class="announcement-text">{{ announcement }}</text>
     </view>
-
-    <!-- 进行中房间快捷恢复横幅 -->
-    <view class="active-room-banner flex-row align-center justify-between" wx:if="{{ activeRoom }}" bindtap="goToActiveRoom">
-      <view class="active-room-left flex-row align-center">
-        <view class="live-dot"></view>
-        <view class="flex-column">
-          <text class="active-room-title">您有进行中房间：{{ activeRoom.room_code }}</text>
-          <text class="active-room-sub">当前 {{ activeRoom.player_count }} 人在房 · 点击快速回到对局</text>
-        </view>
+    
+    <!-- 个人信息卡片 (毛玻璃) -->
+    <view class="glass-card profile-setup-card">
+      <view class="card-header">
+        <view class="setup-title">👤 设置游戏身份</view>
+        <view class="setup-subtitle">设置后亲友可以更容易认出你</view>
       </view>
-      <view class="active-room-btn flex-row align-center">
-        <text>回到房间</text>
-        <van-icon name="arrow" size="12px" color="#ffffff" style="margin-left: 4rpx;" />
-      </view>
-    </view>
-
-    <!-- 紧凑个人名片栏（点击即可修改头像与昵称，首屏空间更充裕） -->
-    <view class="glass-card compact-profile-card flex-row align-center justify-between" bindtap="openProfileModal">
-      <view class="compact-profile-left flex-row align-center flex-1" style="min-width: 0;">
-        <view class="compact-avatar-box flex-center">
-          <image class="compact-avatar" src="{{avatarUrl}}" mode="aspectFill" wx:if="{{avatarUrl}}"></image>
-          <view class="compact-avatar-placeholder flex-center" wx:else>
-            <text class="compact-avatar-char">{{nickname ? nickname[0] : '?'}}</text>
+      
+      <view class="avatar-nickname-box flex-column flex-center">
+        <!-- 微信最新规范：选择头像按钮 -->
+        <button class="avatar-wrapper flex-center" open-type="chooseAvatar" bindchooseavatar="onChooseAvatar">
+          <image class="avatar" src="{{avatarUrl}}" mode="aspectFill" wx:if="{{avatarUrl}}"></image>
+          <view class="avatar-placeholder flex-column flex-center" wx:else>
+            <van-icon name="plus" color="#06d6a0" size="22px" />
+            <text class="placeholder-text">上传头像</text>
           </view>
-        </view>
-        <view class="compact-user-info flex-column flex-1" style="min-width: 0;">
-          <text class="compact-nickname ellipsis">{{nickname || '点击设置游戏昵称'}}</text>
-          <text class="compact-subtitle">点击可修改头像与游戏昵称</text>
-        </view>
-      </view>
-      <view class="edit-profile-pill flex-row align-center">
-        <van-icon name="edit" size="13px" color="#0b9b77" style="margin-right: 6rpx;" />
-        <text>编辑</text>
+          <view class="avatar-hover-tip flex-center" wx:if="{{avatarUrl}}">
+            <van-icon name="photograph" color="#ffffff" size="16px" />
+          </view>
+        </button>
+
+        <!-- 微信最新规范：获取昵称输入框 -->
+        <input type="nickname" class="nickname-input" placeholder="请输入游戏昵称" value="{{nickname}}" bindblur="onNicknameBlur" bindinput="onNicknameInput" />
+
+        <!-- 显式保存个人信息按钮，明确提示下次免设置 -->
+        <van-button custom-class="btn-green" style="width: 80%; margin-top: 40rpx;" block bindtap="saveProfile">保存个人信息</van-button>
       </view>
     </view>
 
-    <!-- 操作按钮组 (开房、加入房、扫码、历史战绩) -->
+    <!-- 操作按钮组 (开房、加入房、扫码) -->
     <view class="action-buttons-box">
-      <!-- 1. 快捷开房（主推入口） -->
-      <view class="action-card primary-action-card glow-border" bindtap="onCreateRoom">
+      <!-- 1. 快捷开房 -->
+      <view class="action-card glow-border" bindtap="onCreateRoom">
         <view class="action-icon-box bg-green">
           <van-icon name="plus" size="28px" color="#ffffff" />
         </view>
@@ -59,7 +52,7 @@
           <text class="action-title">创建房间</text>
           <text class="action-desc">新建专属房间，邀请亲友联机</text>
         </view>
-        <van-icon name="arrow" color="#0b9b77" />
+        <van-icon name="arrow" color="#809a96" />
       </view>
 
       <!-- 2. 手动输房号 -->
@@ -85,62 +78,15 @@
         </view>
         <van-icon name="arrow" color="#809a96" />
       </view>
+    </view>
 
-      <!-- 4. 历史战绩与玩伴 -->
-      <view class="action-card" bindtap="goToProfile">
-        <view class="action-icon-box bg-amber">
-          <van-icon name="records" size="28px" color="#ffffff" />
-        </view>
-        <view class="action-text-box flex-column">
-          <text class="action-title">历史战绩与玩伴</text>
-          <text class="action-desc">查看对局账单、胜率统计与战友榜</text>
-        </view>
-        <van-icon name="arrow" color="#809a96" />
-      </view>
+    <!-- 战绩大厅入口 -->
+    <view class="history-entry-btn flex-center" bindtap="goToProfile">
+      <van-icon name="records" size="18px" />
+      <text class="entry-text">查看历史战绩与玩伴</text>
     </view>
 
   </view>
-
-  <!-- 弹窗：修改个人信息 -->
-  <van-popup
-    show="{{ showProfileModal }}"
-    position="bottom"
-    round
-    closeable
-    bind:close="onCloseProfileModal"
-    custom-style="padding-bottom: {{keyboardHeight > 0 ? keyboardHeight + 'px' : '50rpx'}}; border-radius: 40rpx 40rpx 0 0; transition: padding-bottom 0.12s ease-out;"
-  >
-    <view class="join-popup-content flex-column flex-center" style="padding: 40rpx 40rpx 10rpx;">
-      <text class="popup-title">👤 设置游戏身份</text>
-      <text class="popup-subtitle" style="margin-top: 12rpx; margin-bottom: 36rpx;">设置后亲友在房间里可以更容易认出你</text>
-
-      <view class="avatar-nickname-box flex-column flex-center">
-        <button class="avatar-wrapper flex-center" open-type="chooseAvatar" bindchooseavatar="onChooseAvatar">
-          <image class="avatar" src="{{editAvatarUrl}}" mode="aspectFill" wx:if="{{editAvatarUrl}}"></image>
-          <view class="avatar-placeholder flex-column flex-center" wx:else>
-            <van-icon name="plus" color="#06d6a0" size="22px" />
-            <text class="placeholder-text">上传头像</text>
-          </view>
-          <view class="avatar-hover-tip flex-center" wx:if="{{editAvatarUrl}}">
-            <van-icon name="photograph" color="#ffffff" size="16px" />
-          </view>
-        </button>
-
-        <input
-          type="nickname"
-          class="nickname-input"
-          placeholder="请输入游戏昵称"
-          value="{{editNickname}}"
-          adjust-position="{{false}}"
-          bindfocus="onInputFocus"
-          bindblur="onNicknameBlur"
-          bindinput="onNicknameInput"
-        />
-
-        <van-button custom-class="btn-green" style="width: 85%; margin-top: 40rpx;" block bindtap="saveProfile">保存个人信息</van-button>
-      </view>
-    </view>
-  </van-popup>
 
   <!-- 输入房间号弹窗 -->
   <van-popup
@@ -154,7 +100,7 @@
     <view class="join-popup-content flex-column flex-center">
       <text class="popup-title">输入房间号</text>
       <text class="popup-subtitle">请输入 6 位房间号加入房间</text>
-
+      
       <!-- 6格密码框式的输入框 -->
       <view class="code-inputs flex-row" bindtap="focusInput">
         <view class="code-cell {{ roomCodeInput.length === index ? 'active' : '' }} flex-center" wx:for="{{ 6 }}" wx:key="index">
@@ -162,8 +108,8 @@
           <view class="cursor-bar" wx:if="{{ roomCodeInput.length === index }}"></view>
         </view>
       </view>
-
-      <!-- 隐藏的真实输入框 -->
+      
+      <!-- 隐藏的真实输入框，允许输入英文+数字，并监听键盘高度 -->
       <input
         class="hidden-input"
         type="text"
@@ -187,7 +133,7 @@
     </view>
   </van-popup>
 
-  <!-- 已有未开始房间提示弹窗 -->
+  <!-- 已有未开始单人房提示弹窗 (单次确认，体验极佳) -->
   <van-popup
     show="{{ showExistingRoomModal }}"
     position="bottom"
@@ -200,7 +146,7 @@
       <text class="popup-title">已有进行中房间</text>
       <text class="popup-subtitle" style="margin-bottom: {{ existingRoomExpireMinutes > 0 ? '12rpx' : '40rpx' }}; text-align: center;">检测到您当前有一个未结束的房间 (房号: {{ existingRoomCode }})</text>
       <text style="font-size: 24rpx; color: #809a96; margin-bottom: 40rpx; text-align: center;" wx:if="{{ existingRoomExpireMinutes > 0 }}">该房间将于 {{ existingRoomExpireMinutes }} 分钟后过期</text>
-
+      
       <view class="flex-column" style="width: 100%; gap: 20rpx;">
         <van-button custom-class="btn-green" block bindtap="useExistingRoom">继续进入房间 ({{ existingRoomCode }})</van-button>
         <van-button custom-class="btn-outline" block bindtap="createNewRoomForce">创建新房间</van-button>
