@@ -8,6 +8,7 @@ Page({
     userInfo: null,
     activeTab: 0, // 0: 历史对局, 1: 我的战友
     historyRooms: [],
+    hasOwnedRoom: false,
     friendsList: [],
     rawFriendsList: [],
     sortAscending: false,
@@ -127,6 +128,7 @@ Page({
 
       this.setData({
         historyRooms: newRooms,
+        hasOwnedRoom: newRooms.some((r) => r.is_owner),
         friendsList: sortedFriends,
         rawFriendsList: rankedList,
         wins,

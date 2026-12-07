@@ -454,3 +454,23 @@
   margin-left: 14rpx;
   font-weight: bold;
 }
+
+.swipe-hint-bar {
+  padding: 0 36rpx 16rpx;
+}
+
+.swipe-hint-text {
+  font-size: 22rpx;
+  color: #809a96;
+}
+
+.owner-me-tag {
+  margin-left: 10rpx;
+  margin-top: 8rpx;
+  padding: 2rpx 10rpx;
+  border-radius: 6rpx;
+  font-size: 18rpx;
+  font-weight: 600;
+  color: #0b9b77;
+  background: rgba(11, 155, 119, 0.1);
+}

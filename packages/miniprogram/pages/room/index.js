@@ -40,6 +40,8 @@ Page({
     selectedPayerId: 0,
     inputScore: '',
     deductTeaChecked: true,
+    previewTeaDeducted: 0,
+    previewActualReceive: 0,
 
     // 结算数据
     sortedPlayers: [],
@@ -710,6 +712,8 @@ Page({
         deductTeaChecked: false,
         showScoreModal: true,
         scoreFieldFocus: false,
+        previewTeaDeducted: 0,
+        previewActualReceive: 0,
         avatarUrl: app.globalData.userInfo ? app.globalData.userInfo.avatar_url || '' : myPlayer.avatar_url || '',
         nickname: app.globalData.userInfo ? app.globalData.userInfo.nickname || '' : myPlayer.nickname || ''
       });
@@ -719,6 +723,8 @@ Page({
         isPureTea: false,
         selectedPayerId: myId,
         inputScore: '',
+        previewTeaDeducted: 0,
+        previewActualReceive: 0,
         deductTeaChecked:
           this.data.roomInfo.tea_money_per_tx > 0 &&
           this.data.roomInfo.accumulated_tea_money < this.data.roomInfo.total_tea_money,
@@ -742,12 +748,40 @@ Page({
     });
   },
 
+  updateScorePreview: function (scoreInput, deductTea) {
+    if (this.data.isPureTea) {
+      this.setData({ previewTeaDeducted: 0, previewActualReceive: 0 });
+      return;
+    }
+    const amount = sanitizeScore(scoreInput);
+    const room = this.data.roomInfo || {};
+    if (amount <= 0 || !deductTea || !(room.tea_money_per_tx > 0)) {
+      this.setData({ previewTeaDeducted: 0, previewActualReceive: amount > 0 ? amount : 0 });
+      return;
+    }
+    const remainingTea = sanitizeScore((room.total_tea_money || 0) - (room.accumulated_tea_money || 0));
+    if (remainingTea <= 0) {
+      this.setData({ previewTeaDeducted: 0, previewActualReceive: amount });
+      return;
+    }
+    const rawTea = room.tea_mode === 1 ? amount * (room.tea_money_per_tx / 100) : room.tea_money_per_tx;
+    const teaDeducted = sanitizeScore(Math.min(rawTea, remainingTea, amount));
+    const actualReceive = sanitizeScore(amount - teaDeducted);
+    this.setData({
+      previewTeaDeducted: teaDeducted,
+      previewActualReceive: actualReceive
+    });
+  },
+
   onScoreValueChange: function (e) {
-    this.setData({ inputScore: this._normalizeDecimalInput(e.detail) });
+    const val = this._normalizeDecimalInput(e.detail);
+    this.setData({ inputScore: val });
+    this.updateScorePreview(val, this.data.deductTeaChecked);
   },
 
   onTeaSwitchChange: function (e) {
     this.setData({ deductTeaChecked: e.detail });
+    this.updateScorePreview(this.data.inputScore, e.detail);
   },
 
   submitScore: function () {
@@ -921,7 +955,9 @@ Page({
   },
 
   onQuickScoreTap: function (e) {
-    this.setData({ inputScore: e.currentTarget.dataset.val });
+    const val = e.currentTarget.dataset.val;
+    this.setData({ inputScore: val });
+    this.updateScorePreview(val, this.data.deductTeaChecked);
   },
 
   drawTrendChart: function () {
@@ -1088,6 +1124,46 @@ Page({
 
   onOpenSettleReport: function () {
     this.showSettleReportPage(this.data.players);
+  },
+
+  // 一键复制文本格式对账单，方便直接粘贴发微信群
+  copySettleBillText: function () {
+    const lines = [`📊 房间 [${this.data.roomCode}] 结算对账单`];
+    if (this.data.mvpPlayer) {
+      lines.push(`🏆 大赢家：${this.data.mvpPlayer.nickname} (+${this.data.mvpPlayer.score} 分)`);
+    }
+    lines.push('');
+    lines.push('【战绩排行】');
+    (this.data.sortedPlayers || []).forEach((p, idx) => {
+      const sign = p.score > 0 ? '+' : '';
+      lines.push(`${idx + 1}. ${p.nickname}：${sign}${p.score} 分`);
+    });
+
+    const teaTotal = sanitizeScore(this.data.roomInfo?.accumulated_tea_money);
+    if (teaTotal > 0) {
+      let teaLine = `🍵 本局茶水：${teaTotal} 分`;
+      if (this.data.selectedTeaRecipientId !== null && this.data.selectedTeaRecipientId !== undefined) {
+        const recipient = (this.data.players || []).find((p) => p.user_id === this.data.selectedTeaRecipientId);
+        if (recipient) teaLine += `（由 ${recipient.nickname} 代收）`;
+      }
+      lines.push('');
+      lines.push(teaLine);
+    }
+
+    if (this.data.settleSchemes && this.data.settleSchemes.length > 0) {
+      lines.push('');
+      lines.push('【极简转账方案】');
+      this.data.settleSchemes.forEach((s) => {
+        lines.push(`${s.from} ➔ ${s.to}：${s.amount} 分`);
+      });
+    }
+
+    wx.setClipboardData({
+      data: lines.join('\n'),
+      success: () => {
+        wx.showToast({ title: '对账单已复制', icon: 'success' });
+      }
+    });
   },
 
   onSelectTeaRecipient: function (e) {

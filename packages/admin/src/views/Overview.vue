@@ -60,7 +60,7 @@
       </a-col>
     </a-row>
 
-    <!-- 7-Day Activity Trend + Quick Actions -->
+    <!-- 7-Day Activity Trend (ECharts) + Quick Actions -->
     <div class="dashboard-lower">
       <div class="trend-section glass-panel">
         <div class="trend-header">
@@ -68,32 +68,11 @@
             <h3 class="trend-title">📈 近 7 天活跃趋势</h3>
             <p class="trend-subtitle">每日新建房间数与有效记账流水笔数</p>
           </div>
-          <div class="trend-legend">
-            <span class="legend-item"><i class="dot dot-room"></i>新建房间</span>
-            <span class="legend-item"><i class="dot dot-tx"></i>记账笔数</span>
-          </div>
         </div>
 
-        <div class="trend-chart" v-if="stats.recent_trend.length > 0">
-          <div class="trend-col" v-for="item in stats.recent_trend" :key="item.day">
-            <div class="bar-group">
-              <a-tooltip :content="`${item.day} 新建房间：${item.rooms} 个`">
-                <div class="bar bar-room" :style="{ height: getBarHeight(item.rooms, maxRooms) }">
-                  <span class="bar-val" v-if="item.rooms > 0">{{ item.rooms }}</span>
-                </div>
-              </a-tooltip>
-              <a-tooltip :content="`${item.day} 记账流水：${item.transactions} 笔`">
-                <div class="bar bar-tx" :style="{ height: getBarHeight(item.transactions, maxTxs) }">
-                  <span class="bar-val" v-if="item.transactions > 0">{{ item.transactions }}</span>
-                </div>
-              </a-tooltip>
-            </div>
-            <span class="trend-day-label">{{ item.label }}</span>
-          </div>
-        </div>
-        <div v-else class="trend-empty">
-          <a-empty description="暂无近 7 天活跃数据" />
-        </div>
+        <a-spin :loading="loading" class="chart-spin">
+          <div ref="chartRef" class="echarts-container"></div>
+        </a-spin>
       </div>
 
       <div class="welcome-section glass-panel">
@@ -123,12 +102,23 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue';
+import { nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { Message } from '@arco-design/web-vue';
+import * as echarts from 'echarts/core';
+import { BarChart, LineChart } from 'echarts/charts';
+import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components';
+import { CanvasRenderer } from 'echarts/renderers';
 import { apiRequest } from '../utils/request';
 import { formatScore } from '../utils/format';
 
+echarts.use([BarChart, LineChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer]);
+
 const loading = ref(false);
+const chartRef = ref(null);
+let chartInstance = null;
+let resizeObserver = null;
+let themeObserver = null;
+
 const stats = reactive({
   total_users: 0,
   active_rooms: 0,
@@ -140,13 +130,181 @@ const stats = reactive({
   recent_trend: []
 });
 
-const maxRooms = computed(() => Math.max(1, ...stats.recent_trend.map((i) => i.rooms || 0)));
-const maxTxs = computed(() => Math.max(1, ...stats.recent_trend.map((i) => i.transactions || 0)));
+const getThemePalette = () => {
+  const isDark = document.body.getAttribute('arco-theme') === 'dark';
+  return {
+    textColor: isDark ? '#a0aec0' : '#64748b',
+    axisLineColor: isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(15, 23, 42, 0.08)',
+    splitLineColor: isDark ? 'rgba(255, 255, 255, 0.07)' : 'rgba(15, 23, 42, 0.06)',
+    tooltipBg: isDark ? 'rgba(24, 24, 28, 0.94)' : 'rgba(255, 255, 255, 0.96)',
+    tooltipBorder: isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(11, 155, 119, 0.18)',
+    tooltipText: isDark ? '#f1f5f9' : '#1e293b'
+  };
+};
 
-const getBarHeight = (val, maxVal) => {
-  if (!val || val <= 0) return '6px';
-  const pct = Math.max(12, Math.round((val / maxVal) * 100));
-  return `${pct}%`;
+const buildChartOption = () => {
+  const palette = getThemePalette();
+  const trend = stats.recent_trend || [];
+  const labels = trend.map((i) => i.label);
+  const fullDays = trend.map((i) => i.day);
+  const roomsData = trend.map((i) => i.rooms || 0);
+  const txData = trend.map((i) => i.transactions || 0);
+
+  return {
+    animationDuration: 500,
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: {
+        type: 'shadow',
+        shadowStyle: {
+          color: 'rgba(11, 155, 119, 0.06)'
+        }
+      },
+      backgroundColor: palette.tooltipBg,
+      borderColor: palette.tooltipBorder,
+      borderWidth: 1,
+      padding: [10, 14],
+      textStyle: {
+        color: palette.tooltipText,
+        fontSize: 13
+      },
+      formatter: (params) => {
+        if (!Array.isArray(params) || params.length === 0) return '';
+        const idx = params[0].dataIndex;
+        const dayTitle = fullDays[idx] || params[0].axisValue;
+        const lines = params.map((p) => {
+          const unit = p.seriesName === '新建房间' ? '个' : '笔';
+          return `<div style="display:flex;align-items:center;justify-content:space-between;gap:18px;margin-top:4px;">
+            <span>${p.marker}${p.seriesName}</span>
+            <strong style="font-family:Outfit,monospace;">${p.value} ${unit}</strong>
+          </div>`;
+        });
+        return `<div style="font-weight:700;margin-bottom:4px;">${dayTitle}</div>${lines.join('')}`;
+      }
+    },
+    legend: {
+      top: 0,
+      right: 4,
+      icon: 'roundRect',
+      itemWidth: 12,
+      itemHeight: 8,
+      itemGap: 18,
+      textStyle: {
+        color: palette.textColor,
+        fontSize: 12
+      }
+    },
+    grid: {
+      left: 16,
+      right: 16,
+      top: 40,
+      bottom: 8,
+      containLabel: true
+    },
+    xAxis: {
+      type: 'category',
+      data: labels,
+      axisLine: {
+        lineStyle: { color: palette.axisLineColor }
+      },
+      axisTick: { show: false },
+      axisLabel: {
+        color: palette.textColor,
+        fontSize: 12,
+        fontFamily: 'Outfit, monospace',
+        margin: 12
+      }
+    },
+    yAxis: [
+      {
+        type: 'value',
+        name: '房间数',
+        min: 0,
+        minInterval: 1,
+        max: (v) => Math.max(v.max, 5),
+        nameTextStyle: {
+          color: palette.textColor,
+          fontSize: 11,
+          padding: [0, 0, 4, 0]
+        },
+        axisLabel: {
+          color: palette.textColor,
+          fontSize: 11
+        },
+        splitLine: {
+          lineStyle: {
+            color: palette.splitLineColor,
+            type: 'dashed'
+          }
+        }
+      },
+      {
+        type: 'value',
+        name: '记账笔数',
+        min: 0,
+        minInterval: 1,
+        max: (v) => Math.max(v.max, 5),
+        nameTextStyle: {
+          color: palette.textColor,
+          fontSize: 11,
+          padding: [0, 0, 4, 0]
+        },
+        axisLabel: {
+          color: palette.textColor,
+          fontSize: 11
+        },
+        splitLine: { show: false }
+      }
+    ],
+    series: [
+      {
+        name: '新建房间',
+        type: 'bar',
+        yAxisIndex: 0,
+        barMaxWidth: 32,
+        data: roomsData,
+        itemStyle: {
+          borderRadius: [8, 8, 2, 2],
+          color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+            { offset: 0, color: '#06d6a0' },
+            { offset: 1, color: '#0b9b77' }
+          ])
+        }
+      },
+      {
+        name: '记账笔数',
+        type: 'line',
+        yAxisIndex: 1,
+        smooth: true,
+        symbol: 'circle',
+        symbolSize: 8,
+        data: txData,
+        lineStyle: {
+          width: 3,
+          color: '#0096c7'
+        },
+        itemStyle: {
+          color: '#0096c7',
+          borderWidth: 2,
+          borderColor: '#ffffff'
+        },
+        areaStyle: {
+          color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+            { offset: 0, color: 'rgba(0, 150, 199, 0.24)' },
+            { offset: 1, color: 'rgba(0, 150, 199, 0.01)' }
+          ])
+        }
+      }
+    ]
+  };
+};
+
+const renderChart = () => {
+  if (!chartRef.value) return;
+  if (!chartInstance) {
+    chartInstance = echarts.init(chartRef.value);
+  }
+  chartInstance.setOption(buildChartOption(), true);
 };
 
 const fetchStats = async () => {
@@ -163,6 +321,8 @@ const fetchStats = async () => {
       total_tea_money: data.total_tea_money || 0,
       recent_trend: Array.isArray(data.recent_trend) ? data.recent_trend : []
     });
+    await nextTick();
+    renderChart();
   } catch (err) {
     Message.error(err.message || '获取大盘统计失败');
   } finally {
@@ -172,6 +332,36 @@ const fetchStats = async () => {
 
 onMounted(() => {
   fetchStats();
+
+  if (chartRef.value && typeof ResizeObserver !== 'undefined') {
+    resizeObserver = new ResizeObserver(() => {
+      if (chartInstance) chartInstance.resize();
+    });
+    resizeObserver.observe(chartRef.value);
+  }
+
+  themeObserver = new MutationObserver(() => {
+    if (chartInstance) renderChart();
+  });
+  themeObserver.observe(document.body, {
+    attributes: true,
+    attributeFilter: ['arco-theme']
+  });
+});
+
+onBeforeUnmount(() => {
+  if (resizeObserver) {
+    resizeObserver.disconnect();
+    resizeObserver = null;
+  }
+  if (themeObserver) {
+    themeObserver.disconnect();
+    themeObserver = null;
+  }
+  if (chartInstance) {
+    chartInstance.dispose();
+    chartInstance = null;
+  }
 });
 </script>
 
@@ -181,13 +371,14 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .view-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 24px;
+  margin-bottom: 20px;
   flex-shrink: 0;
 }
 
@@ -220,7 +411,7 @@ body[arco-theme='dark'] .view-title {
   gap: 18px;
   position: relative;
   overflow: hidden;
-  height: 116px;
+  height: 114px;
   box-sizing: border-box;
 }
 
@@ -289,15 +480,15 @@ body[arco-theme='dark'] .view-title {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 18px;
 }
 
 .trend-section {
-  padding: 24px;
+  padding: 22px 24px 16px;
   border-radius: 16px;
   background: rgba(255, 255, 255, 0.65) !important;
   flex: 1;
-  min-height: 240px;
+  min-height: 290px;
   display: flex;
   flex-direction: column;
 }
@@ -310,7 +501,8 @@ body[arco-theme='dark'] .trend-section {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  margin-bottom: 18px;
+  margin-bottom: 6px;
+  flex-shrink: 0;
 }
 
 .trend-title {
@@ -329,118 +521,30 @@ body[arco-theme='dark'] .trend-subtitle {
   color: #a0aec0;
 }
 
-.trend-legend {
-  display: flex;
-  gap: 16px;
-  font-size: 12px;
-  color: #4a5568;
-}
-
-body[arco-theme='dark'] .trend-legend {
-  color: #cbd5e0;
-}
-
-.legend-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 3px;
-  display: inline-block;
-}
-
-.dot-room {
-  background: linear-gradient(180deg, #06d6a0 0%, #0b9b77 100%);
-}
-
-.dot-tx {
-  background: linear-gradient(180deg, #38bdf8 0%, #0077b6 100%);
-}
-
-.trend-chart {
+.chart-spin {
   flex: 1;
-  display: grid;
-  grid-template-columns: repeat(7, 1fr);
-  gap: 14px;
-  align-items: end;
-  padding-top: 24px;
-}
-
-.trend-col {
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: flex-end;
-}
-
-.bar-group {
-  height: 150px;
+  min-height: 220px;
   width: 100%;
   display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  gap: 8px;
 }
 
-.bar {
-  width: 24px;
-  border-radius: 6px 6px 2px 2px;
-  position: relative;
-  transition: height 0.35s ease;
-  cursor: pointer;
-}
-
-.bar-room {
-  background: linear-gradient(180deg, #06d6a0 0%, #0b9b77 100%);
-}
-
-.bar-tx {
-  background: linear-gradient(180deg, #38bdf8 0%, #0077b6 100%);
-}
-
-.bar-val {
-  position: absolute;
-  top: -20px;
-  left: 50%;
-  transform: translateX(-50%);
-  font-size: 11px;
-  font-weight: 700;
-  color: #4a5568;
-  white-space: nowrap;
-}
-
-body[arco-theme='dark'] .bar-val {
-  color: #cbd5e0;
-}
-
-.trend-day-label {
-  margin-top: 10px;
-  font-size: 12px;
-  color: #718096;
-  font-family: 'Outfit', monospace;
-}
-
-body[arco-theme='dark'] .trend-day-label {
-  color: #a0aec0;
-}
-
-.trend-empty {
-  flex: 1;
+:deep(.chart-spin .arco-spin-children) {
+  width: 100%;
+  height: 100%;
   display: flex;
-  align-items: center;
-  justify-content: center;
+}
+
+.echarts-container {
+  width: 100%;
+  height: 100%;
+  min-height: 220px;
 }
 
 .welcome-section {
   border-radius: 16px;
   display: flex;
   align-items: center;
-  padding: 24px 32px;
+  padding: 22px 28px;
   background: rgba(255, 255, 255, 0.6) !important;
   flex-shrink: 0;
 }
@@ -459,9 +563,9 @@ body[arco-theme='dark'] .welcome-section {
 }
 
 .welcome-text h2 {
-  font-size: 20px;
+  font-size: 19px;
   font-weight: 700;
-  margin: 0 0 8px;
+  margin: 0 0 6px;
 }
 
 .welcome-text p {

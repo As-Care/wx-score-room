@@ -46,12 +46,37 @@ userRoutes.post('/api/user/login', async (c) => {
   }
 });
 
-// 2. 获取当前登录用户信息
+// 2. 获取当前登录用户信息（附带当前进行中房间摘要，便于首页快捷返回）
 userRoutes.get('/api/user/me', async (c) => {
   try {
     await ensureSchema(c.env.DB);
     const user = await authenticateUser(c.req.raw, c.env.DB);
-    return jsonOk(user);
+
+    const activeRoom = await c.env.DB
+      .prepare(
+        `SELECT r.id, r.room_code, r.owner_id,
+                (SELECT COUNT(1) FROM room_users ru2 WHERE ru2.room_id = r.id) as player_count
+         FROM room_users ru
+         JOIN rooms r ON ru.room_id = r.id
+         WHERE ru.user_id = ?
+           AND r.status = 0
+         ORDER BY r.id DESC
+         LIMIT 1`
+      )
+      .bind(user.id)
+      .first<{ id: number; room_code: string; owner_id: number; player_count: number }>();
+
+    return jsonOk({
+      ...user,
+      active_room: activeRoom
+        ? {
+            id: activeRoom.id,
+            room_code: activeRoom.room_code,
+            is_owner: activeRoom.owner_id === user.id,
+            player_count: activeRoom.player_count || 1
+          }
+        : null
+    });
   } catch (err) {
     return handleRouteError(err, '未授权');
   }

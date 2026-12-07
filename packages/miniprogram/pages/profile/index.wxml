@@ -70,6 +70,9 @@
       
       <!-- 1. 历史对局列表 -->
       <view class="history-list-view" wx:if="{{activeTab === 0}}">
+        <view class="swipe-hint-bar" wx:if="{{hasOwnedRoom}}">
+          <text class="swipe-hint-text">💡 左滑自己创建的房间卡片可删除</text>
+        </view>
         <view class="history-swipe-wrap" wx:for="{{historyRooms}}" wx:key="room_id">
           <van-swipe-cell
             right-width="{{item.is_owner ? 76 : 0}}"
@@ -103,7 +106,10 @@
               <view class="card-row-bottom justify-between align-center" style="margin-top: 16rpx;">
                 <!-- 左侧：房主、玩家列 -->
                 <view class="flex-column" style="flex: 1; min-width: 0; padding-right: 30rpx;">
-                  <text class="room-meta">房主: {{item.owner_nickname}}</text>
+                  <view class="flex-row align-center">
+                    <text class="room-meta">房主: {{item.owner_nickname}}</text>
+                    <text class="owner-me-tag" wx:if="{{item.is_owner}}">我创建</text>
+                  </view>
                   <text class="room-players-list ellipsis">玩家: {{item.player_names || ''}}</text>
                 </view>
                 <!-- 右侧：分值大数字 (垂直居中对齐左侧两行文字) -->
