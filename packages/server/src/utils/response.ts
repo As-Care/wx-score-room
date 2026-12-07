@@ -15,7 +15,10 @@ export const jsonOk = <T>(data: T): Response => {
     JSON.stringify({ code: 0, message: 'success', data }),
     {
       status: 200,
-      headers: { 'Content-Type': 'application/json; charset=utf-8' }
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store, no-cache, must-revalidate'
+      }
     }
   );
 };
@@ -28,7 +31,10 @@ export const jsonErr = (code: number, message: string, httpStatus?: number): Res
     JSON.stringify({ code: resolvedCode, message, data: null }),
     {
       status: resolvedStatus,
-      headers: { 'Content-Type': 'application/json; charset=utf-8' }
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store, no-cache, must-revalidate'
+      }
     }
   );
 };

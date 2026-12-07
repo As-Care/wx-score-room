@@ -76,7 +76,10 @@ roomRoutes.get('/api/room/qrcode', async (c) => {
 
     const arrayBuffer = await qrcodeRes.arrayBuffer();
     await c.env.AVATARS.put(cacheKey, arrayBuffer, {
-      httpMetadata: { contentType: 'image/png' }
+      httpMetadata: {
+        contentType: 'image/png',
+        cacheControl: 'public, max-age=2592000, immutable'
+      }
     });
 
     return jsonOk({ qrCodeUrl: originUrl });

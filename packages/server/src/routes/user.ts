@@ -154,7 +154,10 @@ userRoutes.post('/api/upload', async (c) => {
     const key = `avatars/${safeOpenId}_${Date.now()}.${fileExt}`;
 
     await c.env.AVATARS.put(key, file.stream(), {
-      httpMetadata: { contentType: ALLOWED_IMAGE_MIME.has(contentType) ? contentType : 'image/jpeg' }
+      httpMetadata: {
+        contentType: ALLOWED_IMAGE_MIME.has(contentType) ? contentType : 'image/jpeg',
+        cacheControl: 'public, max-age=2592000, immutable'
+      }
     });
 
     const avatarUrl = `${getPublicAssetBase(c.env)}/${key}`;
@@ -181,7 +184,7 @@ userRoutes.get('/api/avatar/avatars/:filename', async (c) => {
     const headers = new Headers();
     object.writeHttpMetadata(headers);
     headers.set('etag', object.httpEtag);
-    headers.set('Cache-Control', 'public, max-age=86400');
+    headers.set('Cache-Control', 'public, max-age=2592000, immutable');
 
     return new Response(object.body, { headers });
   } catch (err) {
