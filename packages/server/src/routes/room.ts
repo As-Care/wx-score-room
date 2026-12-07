@@ -275,7 +275,30 @@ roomRoutes.post('/api/room/join', async (c) => {
       .first<RoomRow>();
 
     if (!room) {
-      return jsonErr(404, '房间不存在，请检查房间号是否正确');
+      return jsonErr(404, '房间不存在，可能已过期释放');
+    }
+
+    // 检查是否已超 30 分钟的单人空置过期房，若是则立即释放
+    if (room.status === 0) {
+      const expiredCheck = await c.env.DB
+        .prepare(
+          `SELECT 1 as expired FROM rooms
+           WHERE id = ?
+             AND status = 0
+             AND created_at < datetime('now', '-30 minutes')
+             AND (SELECT COUNT(1) FROM room_users ru WHERE ru.room_id = rooms.id) <= 1`
+        )
+        .bind(room.id)
+        .first<{ expired: number }>();
+
+      if (expiredCheck) {
+        await c.env.DB.batch([
+          c.env.DB.prepare('DELETE FROM transactions WHERE room_id = ?').bind(room.id),
+          c.env.DB.prepare('DELETE FROM room_users WHERE room_id = ?').bind(room.id),
+          c.env.DB.prepare('DELETE FROM rooms WHERE id = ?').bind(room.id)
+        ]);
+        return jsonErr(404, '该房间已超过30分钟未开始，已自动过期释放');
+      }
     }
 
     const member = await c.env.DB

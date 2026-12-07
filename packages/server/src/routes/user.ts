@@ -46,11 +46,15 @@ userRoutes.post('/api/user/login', async (c) => {
   }
 });
 
-// 2. 获取当前登录用户信息（附带当前进行中房间摘要，便于首页快捷返回）
+// 2. 获取当前登录用户信息（附带当前进行中房间摘要，自动排除已超 30 分钟的单人过期空房）
 userRoutes.get('/api/user/me', async (c) => {
   try {
     await ensureSchema(c.env.DB);
     const user = await authenticateUser(c.req.raw, c.env.DB);
+
+    if (c.executionCtx?.waitUntil) {
+      c.executionCtx.waitUntil(cleanupExpiredRooms(c.env.DB).catch((e) => console.error('被动清理过期房间失败', e)));
+    }
 
     const activeRoom = await c.env.DB
       .prepare(
@@ -60,6 +64,10 @@ userRoutes.get('/api/user/me', async (c) => {
          JOIN rooms r ON ru.room_id = r.id
          WHERE ru.user_id = ?
            AND r.status = 0
+           AND NOT (
+             r.created_at < datetime('now', '-30 minutes')
+             AND (SELECT COUNT(1) FROM room_users ru3 WHERE ru3.room_id = r.id) <= 1
+           )
          ORDER BY r.id DESC
          LIMIT 1`
       )

@@ -45,8 +45,20 @@ Page({
     }
   },
 
+  // 首页下拉刷新：实时同步进行中房间横幅与系统公告
+  onPullDownRefresh: function () {
+    const tasks = [this.fetchSystemConfig()];
+    if (app.globalData.token) {
+      tasks.push(this.refreshActiveRoom());
+    }
+    Promise.all(tasks).finally(() => {
+      wx.stopPullDownRefresh();
+      wx.showToast({ title: '已刷新', icon: 'success', duration: 800 });
+    });
+  },
+
   refreshActiveRoom: function () {
-    app.request({
+    return app.request({
       url: '/api/user/me',
       method: 'GET',
       silent: true
@@ -64,14 +76,43 @@ Page({
 
   goToActiveRoom: function () {
     const room = this.data.activeRoom;
-    if (!room) return;
-    wx.navigateTo({
-      url: `/pages/room/index?room_id=${room.id}&room_code=${room.room_code}&is_owner=${room.is_owner ? 'true' : 'false'}`
+    if (!room || this._submitting) return;
+
+    this._submitting = true;
+    app.request({
+      url: '/api/room/join',
+      method: 'POST',
+      data: {
+        room_code: room.room_code,
+        nickname: this.data.nickname ? this.data.nickname.trim() : '',
+        avatar_url: this.data.avatarUrl
+      },
+      loading: true,
+      loadingTitle: '正在进入房间...',
+      silent: true
+    }).then((latestRoom) => {
+      const isOwner = latestRoom.owner_id === app.globalData.userInfo?.id;
+      if (latestRoom.status === 1) {
+        // 房间已结算，清除“进行中”横幅并跳转查看最终账单
+        this.setData({ activeRoom: null });
+      }
+      wx.navigateTo({
+        url: `/pages/room/index?room_id=${latestRoom.id}&room_code=${latestRoom.room_code}&is_owner=${isOwner}&status=${latestRoom.status || 0}`
+      });
+    }).catch((err) => {
+      // 房间已过期释放或不存在时，立即删除横幅并提示
+      this.setData({ activeRoom: null });
+      wx.showToast({
+        title: err?.message || '该房间已过期释放',
+        icon: 'none'
+      });
+    }).finally(() => {
+      this._submitting = false;
     });
   },
 
   fetchSystemConfig: function () {
-    app.request({
+    return app.request({
       url: '/api/config',
       method: 'GET',
       silent: true
