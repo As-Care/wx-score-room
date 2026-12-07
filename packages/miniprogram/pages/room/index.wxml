@@ -34,7 +34,7 @@
         <view class="flex-column">
           <view class="flex-row align-center">
             <text class="card-section-title">🍵 茶水金库</text>
-            <text class="tea-mode-desc" wx:if="{{roomInfo.tea_money_per_tx > 0}}">{{roomInfo.tea_mode === 1 ? '（按百分比：' + roomInfo.tea_money_per_tx + '%）' : '（固定金额：' + roomInfo.tea_money_per_tx + '分）'}}</text>
+            <text class="tea-mode-desc" wx:if="{{roomInfo.tea_money_per_tx > 0}}">{{roomInfo.tea_mode === 1 ? '（按百分比：' + roomInfo.tea_money_per_tx + '%）' : '（固定分值：' + roomInfo.tea_money_per_tx + '分）'}}</text>
             <text class="tea-mode-desc" wx:else>（未设置）</text>
           </view>
           <view class="tea-stats" style="margin-top: 10rpx;">
@@ -260,7 +260,7 @@
       <view class="tea-mode-selector flex-row align-center justify-between" style="padding: 24rpx 0rpx; border-bottom: 1px solid rgba(0, 0, 0, 0.04);">
         <text class="tea-mode-label" style="font-size: 28rpx; color: #1e2a27;">扣除方式</text>
         <view class="tea-mode-tabs flex-row">
-          <view class="tea-mode-tab {{inputTeaMode === 0 ? 'active' : ''}}" bindtap="changeTeaMode" data-mode="{{0}}">固定金额</view>
+          <view class="tea-mode-tab {{inputTeaMode === 0 ? 'active' : ''}}" bindtap="changeTeaMode" data-mode="{{0}}">固定分值</view>
           <view class="tea-mode-tab {{inputTeaMode === 1 ? 'active' : ''}}" bindtap="changeTeaMode" data-mode="{{1}}">按百分比</view>
         </view>
       </view>
@@ -345,7 +345,7 @@
 
       <!-- 分数输入：根据记分类型适配 Label 与 Placeholder -->
       <van-field
-        label="{{isPureTea ? '缴纳金额' : '分值'}}"
+        label="{{isPureTea ? '缴纳分值' : '分值'}}"
         type="digit"
         placeholder="{{isPureTea ? '输入需要缴纳的茶水费' : '请输入大于0的分数'}}"
         value="{{inputScore}}"

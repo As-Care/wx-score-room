@@ -14,12 +14,8 @@
     "van-button": "/miniprogram_npm/@vant/weapp/button/index",
     "van-icon": "/miniprogram_npm/@vant/weapp/icon/index",
     "van-popup": "/miniprogram_npm/@vant/weapp/popup/index",
-    "van-dialog": "/miniprogram_npm/@vant/weapp/dialog/index",
     "van-field": "/miniprogram_npm/@vant/weapp/field/index",
     "van-switch": "/miniprogram_npm/@vant/weapp/switch/index",
-    "van-toast": "/miniprogram_npm/@vant/weapp/toast/index",
-    "van-notify": "/miniprogram_npm/@vant/weapp/notify/index",
-    "van-overlay": "/miniprogram_npm/@vant/weapp/overlay/index",
     "van-loading": "/miniprogram_npm/@vant/weapp/loading/index"
   },
   "sitemapLocation": "sitemap.json"

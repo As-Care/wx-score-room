@@ -599,7 +599,7 @@ Page({
     const mode = this.data.inputTeaMode;
 
     if (totalStr !== '' && (!/^\d+(\.\d+)?$/.test(totalStr) || parseFloat(totalStr) <= 0)) {
-      wx.showToast({ title: '总茶水钱必须是正数', icon: 'none' });
+      wx.showToast({ title: '总茶水费必须是正数', icon: 'none' });
       return;
     }
     if (perStr !== '' && (!/^\d+(\.\d+)?$/.test(perStr) || parseFloat(perStr) <= 0)) {
@@ -611,7 +611,7 @@ Page({
     const per = perStr === '' ? 0 : parseFloat(perStr);
 
     if (mode === 0 && per > total && total > 0) {
-      wx.showToast({ title: '每笔扣除不能大于总茶水钱', icon: 'none' });
+      wx.showToast({ title: '每笔扣除不能大于总茶水费', icon: 'none' });
       return;
     }
     if (mode === 1 && per > 100) {
@@ -855,7 +855,7 @@ Page({
 
     wx.showModal({
       title: '撤销记账',
-      content: `确定撤销 [${tx.from_nickname} ➔ ${tx.to_nickname} ${tx.amount}分] 这笔交易吗？分数和茶水钱都将退回。`,
+      content: `确定撤销 [${tx.from_nickname} ➔ ${tx.to_nickname} ${tx.amount}分] 这笔记录吗？积分和茶水费都将退回。`,
       success: (res) => {
         if (!res.confirm || this._submitting) return;
         this._submitting = true;
