@@ -5,23 +5,36 @@ App({
     apiUrl: 'https://wx-score-room.carelife.top',
     token: '',
     userInfo: null,
+    maintenanceMode: false,
     // 状态栏和胶囊菜单信息，用于自定义导航栏的适配
     statusBarHeight: 20,
     navBarHeight: 44,
     menuButtonRect: null
   },
 
-  onLaunch: function (options) {
-    // 1. 获取系统信息，计算自定义导航栏高度
-    const systemInfo = wx.getSystemInfoSync();
-    this.globalData.statusBarHeight = systemInfo.statusBarHeight || 20;
-    
+  _isHandlingAuthError: false,
+
+  onLaunch: function () {
+    // 1. 兼容新版微信基础库 API (wx.getWindowInfo)，消除 getSystemInfoSync 废弃警告
+    let statusBarHeight = 20;
+    try {
+      if (typeof wx.getWindowInfo === 'function') {
+        const winInfo = wx.getWindowInfo();
+        statusBarHeight = winInfo.statusBarHeight || 20;
+      } else {
+        const systemInfo = wx.getSystemInfoSync();
+        statusBarHeight = systemInfo.statusBarHeight || 20;
+      }
+    } catch (e) {
+      statusBarHeight = 20;
+    }
+    this.globalData.statusBarHeight = statusBarHeight;
+
     // 获取微信胶囊按钮的尺寸和位置
     if (wx.getMenuButtonBoundingClientRect) {
       const menuButton = wx.getMenuButtonBoundingClientRect();
       this.globalData.menuButtonRect = menuButton;
-      // 导航栏高度 = (胶囊顶部距离 - 状态栏高度) * 2 + 胶囊高度
-      this.globalData.navBarHeight = (menuButton.top - systemInfo.statusBarHeight) * 2 + menuButton.height;
+      this.globalData.navBarHeight = (menuButton.top - statusBarHeight) * 2 + menuButton.height;
     } else {
       this.globalData.navBarHeight = 44;
     }
@@ -37,17 +50,50 @@ App({
     }
   },
 
-  // 统一封装请求方法，内置 Loading、Auth 头、错误提示及自动注册逻辑
+  clearSession: function () {
+    wx.removeStorageSync('token');
+    wx.removeStorageSync('userInfo');
+    this.globalData.token = '';
+    this.globalData.userInfo = null;
+  },
+
+  handleBannedState: function (message) {
+    if (this._isHandlingAuthError) return;
+    this._isHandlingAuthError = true;
+    this.clearSession();
+
+    wx.showModal({
+      title: '账号已停用',
+      content: message || '您的账号已被管理员封禁，无法使用系统服务',
+      showCancel: false,
+      confirmText: '我知道了',
+      success: () => {
+        this._isHandlingAuthError = false;
+        wx.reLaunch({ url: '/pages/index/index' });
+      },
+      fail: () => {
+        this._isHandlingAuthError = false;
+      }
+    });
+  },
+
+  // 统一封装请求方法，支持 silent 模式静默降级、Loading、Auth 头及统一异常处理
   request: function (options) {
     const that = this;
-    const { url, method = 'GET', data = {}, loading = false, loadingTitle = '加载中...' } = options;
+    const {
+      url,
+      method = 'GET',
+      data = {},
+      loading = false,
+      loadingTitle = '加载中...',
+      silent = false
+    } = options;
 
     if (loading) {
       wx.showLoading({ title: loadingTitle, mask: true });
     }
 
     return new Promise((resolve, reject) => {
-      // 构造请求头
       const header = {
         'content-type': 'application/json'
       };
@@ -60,123 +106,101 @@ App({
         method: method,
         data: data,
         header: header,
+        timeout: 15000,
         success: (res) => {
           if (loading) wx.hideLoading();
 
-          // 处理 HTTP 状态码
+          // HTTP 401：登录失效
           if (res.statusCode === 401) {
-            // Token 失效或未登录，跳转至首页重新登录
-            wx.removeStorageSync('token');
-            wx.removeStorageSync('userInfo');
-            that.globalData.token = '';
-            that.globalData.userInfo = null;
-            
-            wx.reLaunch({
-              url: '/pages/index/index',
-              success: () => {
-                wx.showToast({ title: '登录状态已失效，请重新登录', icon: 'none' });
+            that.clearSession();
+            if (!silent && !that._isHandlingAuthError) {
+              const pages = getCurrentPages();
+              const currentRoute = pages.length ? pages[pages.length - 1].route : '';
+              if (currentRoute !== 'pages/index/index') {
+                that._isHandlingAuthError = true;
+                wx.reLaunch({
+                  url: '/pages/index/index',
+                  complete: () => {
+                    that._isHandlingAuthError = false;
+                    wx.showToast({ title: '登录状态已失效，请重新登录', icon: 'none' });
+                  }
+                });
               }
-            });
+            }
             reject(new Error('Unauthorized'));
             return;
           }
 
+          // HTTP 403：账号封禁
           if (res.statusCode === 403) {
-            // 清除本地缓存
-            wx.removeStorageSync('token');
-            wx.removeStorageSync('userInfo');
-            that.globalData.token = '';
-            that.globalData.userInfo = null;
-
-            wx.showModal({
-              title: '账号已停用',
-              content: res.data?.message || '您的账号已被管理员封禁，无法使用系统服务',
-              showCancel: false,
-              confirmText: '我知道了',
-              success: () => {
-                wx.reLaunch({
-                  url: '/pages/index/index'
-                });
-              }
-            });
-            reject(new Error(res.data?.message || 'Forbidden'));
+            const banMsg = res.data?.message || '您的账号已被管理员封禁，无法使用系统服务';
+            that.handleBannedState(banMsg);
+            reject(new Error(banMsg));
             return;
           }
 
           if (res.statusCode >= 400) {
-            wx.showToast({
-              title: res.data?.message || `服务器错误(${res.statusCode})`,
-              icon: 'none'
-            });
-            reject(new Error(res.data?.message || 'Server error'));
+            const errMsg = res.data?.message || `服务器错误(${res.statusCode})`;
+            if (!silent) {
+              wx.showToast({ title: errMsg, icon: 'none' });
+            }
+            reject(new Error(errMsg));
             return;
           }
 
-          // 处理业务状态码 (code = 0 表示成功)
-          const apiRes = res.data;
+          const apiRes = res.data || {};
           if (apiRes.code === 0) {
             resolve(apiRes.data);
           } else {
-            wx.showToast({
-              title: apiRes.message || '请求失败',
-              icon: 'none'
-            });
-            reject(new Error(apiRes.message || 'Business error'));
+            const errMsg = apiRes.message || '请求失败';
+            if (!silent) {
+              wx.showToast({ title: errMsg, icon: 'none' });
+            }
+            reject(new Error(errMsg));
           }
         },
         fail: (err) => {
           if (loading) wx.hideLoading();
-          wx.showToast({
-            title: '网络请求失败，请检查网络连接',
-            icon: 'none'
-          });
+          if (!silent) {
+            wx.showToast({
+              title: '网络请求失败，请检查网络连接',
+              icon: 'none'
+            });
+          }
           reject(err);
         }
       });
     });
   },
 
-  // 微信授权一键登录 (微信最新登录流程：通过 wx.login 获取 code，后端降级兼容免证书)
+  // 微信授权一键登录
   login: function (mockCode = '') {
     const that = this;
-    return new Promise((resolve, reject) => {
-      // 提供 Mock 登录方便本地脱离 AppID 调试
-      if (mockCode) {
-        that.request({
-          url: '/api/user/login',
-          method: 'POST',
-          data: { code: mockCode },
-          loading: true,
-          loadingTitle: '正在登录...'
-        }).then(data => {
-          // 保存凭证
-          wx.setStorageSync('token', data.token);
-          wx.setStorageSync('userInfo', data.user);
-          that.globalData.token = data.token;
-          that.globalData.userInfo = data.user;
-          resolve(data.user);
-        }).catch(err => reject(err));
-        return;
-      }
+    const doLogin = (code) => {
+      return that.request({
+        url: '/api/user/login',
+        method: 'POST',
+        data: { code },
+        loading: true,
+        loadingTitle: '正在登录...'
+      }).then((data) => {
+        wx.setStorageSync('token', data.token);
+        wx.setStorageSync('userInfo', data.user);
+        that.globalData.token = data.token;
+        that.globalData.userInfo = data.user;
+        return data.user;
+      });
+    };
 
-      // 正规微信登录流程
+    if (mockCode) {
+      return doLogin(mockCode);
+    }
+
+    return new Promise((resolve, reject) => {
       wx.login({
         success: (res) => {
           if (res.code) {
-            that.request({
-              url: '/api/user/login',
-              method: 'POST',
-              data: { code: res.code },
-              loading: true,
-              loadingTitle: '正在登录...'
-            }).then(data => {
-              // 保存凭证
-              wx.setStorageSync('token', data.token);
-              wx.setStorageSync('userInfo', data.user);
-              that.globalData.token = data.token;
-              that.globalData.userInfo = data.user;
-              resolve(data.user);
-            }).catch(err => reject(err));
+            doLogin(res.code).then(resolve).catch(reject);
           } else {
             reject(new Error(res.errMsg || '获取微信Code失败'));
           }

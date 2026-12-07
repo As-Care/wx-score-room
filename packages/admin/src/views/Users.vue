@@ -4,7 +4,13 @@
     <div class="view-header">
       <h3 class="view-title">👥 用户统计</h3>
       <div class="view-search flex-row">
-        <a-input v-model="query.nickname" placeholder="输入用户昵称搜索..." style="width: 240px; margin-right: 12px" allow-clear @press-enter="handleSearch">
+        <a-input
+          v-model="query.nickname"
+          placeholder="输入用户昵称搜索..."
+          style="width: 240px; margin-right: 12px"
+          allow-clear
+          @press-enter="handleSearch"
+        >
           <template #prefix><icon-search /></template>
         </a-input>
         <a-button type="primary" @click="handleSearch" class="btn-primary">查询</a-button>
@@ -37,7 +43,7 @@
               <span class="user-nickname">{{ record.nickname }}</span>
             </template>
           </a-table-column>
-          <a-table-column title="总参局数" data-index="total_games" :sortable="{ sortDirections: ['ascend', 'descend'], sorter: true }">
+          <a-table-column title="已结算局数" data-index="total_games" :sortable="{ sortDirections: ['ascend', 'descend'], sorter: true }">
             <template #cell="{ record }">
               <span class="games-badge">{{ record.total_games }} 局</span>
             </template>
@@ -62,21 +68,21 @@
           <a-table-column title="历史总积分" data-index="total_score" :sortable="{ sortDirections: ['ascend', 'descend'], sorter: true }">
             <template #cell="{ record }">
               <span :class="['total-score-badge', record.total_score > 0 ? 'score-win' : (record.total_score < 0 ? 'score-loss' : 'score-zero')]">
-                {{ record.total_score > 0 ? '+' : '' }}{{ record.total_score }} 分
+                {{ record.total_score > 0 ? '+' : '' }}{{ formatScore(record.total_score) }} 分
               </span>
             </template>
           </a-table-column>
           <a-table-column title="账号状态" :width="120">
             <template #cell="{ record }">
-              <a-popconfirm 
-                :content="`确定要${record.status === 0 ? '解封' : '封禁'}用户「${record.nickname}」吗？`" 
-                position="tr" 
+              <a-popconfirm
+                :content="`确定要${record.status === 0 ? '解封' : '封禁'}用户「${record.nickname}」吗？`"
+                position="tr"
                 type="warning"
                 @ok="handleStatusConfirm(record)"
               >
-                <a-switch 
-                  :model-value="record.status !== 0" 
-                  type="round" 
+                <a-switch
+                  :model-value="record.status !== 0"
+                  type="round"
                   size="small"
                   :loading="record.statusLoading"
                   style="cursor: pointer"
@@ -137,7 +143,7 @@
             <a-table-column title="在此房得分">
               <template #cell="{ record }">
                 <span :class="['total-score-badge', record.score > 0 ? 'score-win' : (record.score < 0 ? 'score-loss' : 'score-zero')]">
-                  {{ record.score > 0 ? '+' : '' }}{{ record.score }} 分
+                  {{ record.score > 0 ? '+' : '' }}{{ formatScore(record.score) }} 分
                 </span>
               </template>
             </a-table-column>
@@ -163,7 +169,8 @@
 <script setup>
 import { onMounted, reactive, ref } from 'vue';
 import { Message } from '@arco-design/web-vue';
-import { API_BASE } from '../config';
+import { apiRequest } from '../utils/request';
+import { formatScore, formatTime } from '../utils/format';
 
 const list = ref([]);
 const total = ref(0);
@@ -173,33 +180,6 @@ const showHistoryModal = ref(false);
 const historyLoading = ref(false);
 const historyList = ref([]);
 const selectedUser = ref(null);
-
-const openHistory = async (record) => {
-  selectedUser.value = record;
-  showHistoryModal.value = true;
-  historyLoading.value = true;
-  historyList.value = [];
-  
-  const token = localStorage.getItem('admin_token');
-  try {
-    const response = await fetch(`${API_BASE}/api/admin/user/rooms?userId=${record.id}`, {
-      headers: {
-        'Authorization': `Bearer ${token}`
-      }
-    });
-    const result = await response.json();
-    if (result.code === 0) {
-      historyList.value = result.data || [];
-    } else {
-      Message.error(result.message || '获取战绩明细失败');
-    }
-  } catch (err) {
-    console.error('Fetch user history error', err);
-    Message.error('无法连接服务器获取数据');
-  } finally {
-    historyLoading.value = false;
-  }
-};
 
 const query = reactive({
   nickname: '',
@@ -211,6 +191,24 @@ const pagination = reactive({
   page: 1,
   pageSize: 10
 });
+
+const openHistory = async (record) => {
+  selectedUser.value = record;
+  showHistoryModal.value = true;
+  historyLoading.value = true;
+  historyList.value = [];
+
+  try {
+    const data = await apiRequest('/api/admin/user/rooms', {
+      params: { userId: record.id }
+    });
+    historyList.value = data || [];
+  } catch (err) {
+    Message.error(err.message || '获取战绩明细失败');
+  } finally {
+    historyLoading.value = false;
+  }
+};
 
 const handleSearch = () => {
   pagination.page = 1;
@@ -233,44 +231,32 @@ const handlePageChange = (page) => {
 const handleStatusConfirm = async (record) => {
   const currentStatus = record.status;
   const targetStatus = currentStatus === 0 ? 1 : 0;
-  
-  // 乐观更新：立刻在界面上改变状态并进入 Loading
+
   record.status = targetStatus;
   record.statusLoading = true;
-  
-  const token = localStorage.getItem('admin_token');
+
   try {
-    const response = await fetch(`${API_BASE}/api/admin/user/status`, {
+    await apiRequest('/api/admin/user/status', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`
-      },
-      body: JSON.stringify({
+      body: {
         userId: record.id,
         status: targetStatus
-      })
+      }
     });
-    const result = await response.json();
-    if (result.code === 0) {
-      // 成功：无需额外操作，更不需要刷新列表
-      Message.success(targetStatus === 0 ? `用户「${record.nickname}」已被成功封禁` : `用户「${record.nickname}」已解除封禁，恢复正常`);
-    } else {
-      // 失败：回滚状态
-      record.status = currentStatus;
-      Message.error(result.message || '操作失败');
-    }
+    Message.success(
+      targetStatus === 0
+        ? `用户「${record.nickname}」已被成功封禁`
+        : `用户「${record.nickname}」已解除封禁，恢复正常`
+    );
   } catch (err) {
-    console.error('Update status error', err);
-    // 异常：回滚状态
     record.status = currentStatus;
-    Message.error('网络错误，修改失败');
+    Message.error(err.message || '修改状态失败');
   } finally {
     record.statusLoading = false;
   }
 };
 
-const handleTableChange = (data, extra) => {
+const handleTableChange = (_data, extra) => {
   if (extra && extra.sorter) {
     query.sortField = extra.sorter.field || '';
     query.sortOrder = extra.sorter.direction || '';
@@ -284,50 +270,32 @@ const handleTableChange = (data, extra) => {
 
 const fetchUsers = async () => {
   loading.value = true;
-  const token = localStorage.getItem('admin_token');
   try {
-    const url = `${API_BASE}/api/admin/users?page=${pagination.page}&pageSize=${pagination.pageSize}&nickname=${query.nickname}&sortField=${query.sortField}&sortOrder=${query.sortOrder}`;
-    const response = await fetch(url, {
-      headers: {
-        'Authorization': `Bearer ${token}`
+    const data = await apiRequest('/api/admin/users', {
+      params: {
+        page: pagination.page,
+        pageSize: pagination.pageSize,
+        nickname: query.nickname.trim(),
+        sortField: query.sortField,
+        sortOrder: query.sortOrder
       }
     });
-    const result = await response.json();
-    if (result.code === 0) {
-      list.value = (result.data.list || []).map(u => ({
-        ...u,
-        statusLoading: false,
-        win_rate: u.total_games > 0 ? parseFloat(((u.won_games / u.total_games) * 100).toFixed(1)) : 0
-      }));
-      total.value = result.data.total;
-    } else {
-      Message.error(result.message || '获取用户列表失败');
-    }
+    list.value = (data.list || []).map((u) => ({
+      ...u,
+      statusLoading: false,
+      win_rate: u.total_games > 0 ? parseFloat(((u.won_games / u.total_games) * 100).toFixed(1)) : 0
+    }));
+    total.value = data.total || 0;
   } catch (err) {
-    console.error('Fetch users error', err);
-    Message.error('无法请求接口数据');
+    Message.error(err.message || '获取用户列表失败');
   } finally {
     loading.value = false;
   }
 };
 
-// Calculate win rate string
 const getWinRate = (record) => {
-  if (record.total_games === 0) return '0.0%';
+  if (!record.total_games) return '0.0%';
   return `${((record.won_games / record.total_games) * 100).toFixed(1)}%`;
-};
-
-
-
-// Format UTC database time
-const formatTime = (timeStr) => {
-  if (!timeStr) return '—';
-  try {
-    const d = new Date(timeStr.replace(' ', 'T') + 'Z');
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-  } catch (e) {
-    return timeStr;
-  }
 };
 
 onMounted(() => {
@@ -355,6 +323,11 @@ onMounted(() => {
   font-size: 20px;
   font-weight: 700;
   color: #1a202c;
+}
+
+.view-search {
+  display: flex;
+  align-items: center;
 }
 
 .table-container {

@@ -1,0 +1,312 @@
+import { Hono } from 'hono';
+import { ensureSchema } from '../db/schema';
+import {
+  autoSettleInactiveRooms,
+  cleanupExpiredRooms,
+  getPublicAssetBase,
+  getSystemConfigs
+} from '../services/room';
+import type { AppEnv, UserRow } from '../types';
+import { authenticateUser, dbGetOrCreateUser, fetchOpenId } from '../utils/auth';
+import { roundScore } from '../utils/math';
+import { AppError, handleRouteError, jsonErr, jsonOk } from '../utils/response';
+
+const ALLOWED_IMAGE_MIME = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/gif'
+]);
+
+const ALLOWED_EXT = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif']);
+const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5MB
+
+export const userRoutes = new Hono<AppEnv>();
+
+// 1. 微信登录 / 注册
+userRoutes.post('/api/user/login', async (c) => {
+  try {
+    await ensureSchema(c.env.DB);
+    const body = await c.req.json().catch(() => ({} as Record<string, unknown>));
+    const code = typeof body.code === 'string' ? body.code.trim() : '';
+    if (!code) {
+      return jsonErr(400, '缺失微信Code');
+    }
+
+    const openid = await fetchOpenId(code, c.env);
+    const user = await dbGetOrCreateUser(c.env.DB, openid);
+
+    return jsonOk({
+      token: openid,
+      user
+    });
+  } catch (err) {
+    return handleRouteError(err, '登录失败');
+  }
+});
+
+// 2. 获取当前登录用户信息
+userRoutes.get('/api/user/me', async (c) => {
+  try {
+    await ensureSchema(c.env.DB);
+    const user = await authenticateUser(c.req.raw, c.env.DB);
+    return jsonOk(user);
+  } catch (err) {
+    return handleRouteError(err, '未授权');
+  }
+});
+
+// 3. 更新个人信息（同时递增用户所在进行中房间的版本号，确保休眠端轮询同步）
+userRoutes.post('/api/user/update', async (c) => {
+  try {
+    await ensureSchema(c.env.DB);
+    const user = await authenticateUser(c.req.raw, c.env.DB);
+    const body = await c.req.json().catch(() => ({} as Record<string, unknown>));
+
+    const nickname = typeof body.nickname === 'string' ? body.nickname.trim() : '';
+    const avatarUrl = typeof body.avatar_url === 'string' && body.avatar_url.trim()
+      ? body.avatar_url.trim()
+      : null;
+
+    if (!nickname) {
+      return jsonErr(400, '昵称不能为空');
+    }
+    if (nickname.length > 24) {
+      return jsonErr(400, '昵称长度不能超过24个字符');
+    }
+
+    await c.env.DB.batch([
+      c.env.DB
+        .prepare('UPDATE users SET nickname = ?, avatar_url = ? WHERE id = ?')
+        .bind(nickname, avatarUrl, user.id),
+      c.env.DB
+        .prepare(
+          `UPDATE rooms SET version = version + 1
+           WHERE status = 0
+             AND id IN (SELECT room_id FROM room_users WHERE user_id = ?)`
+        )
+        .bind(user.id)
+    ]);
+
+    const updatedUser = await c.env.DB
+      .prepare('SELECT id, openid, nickname, avatar_url, created_at, status FROM users WHERE id = ?')
+      .bind(user.id)
+      .first<UserRow>();
+
+    return jsonOk(updatedUser);
+  } catch (err) {
+    return handleRouteError(err, '更新个人信息失败');
+  }
+});
+
+// 4. 上传头像图片至 Cloudflare R2 存储库（含类型与大小安全校验）
+userRoutes.post('/api/upload', async (c) => {
+  try {
+    await ensureSchema(c.env.DB);
+    const user = await authenticateUser(c.req.raw, c.env.DB);
+    const body = await c.req.parseBody();
+    const file = body['file'];
+
+    if (!file || !(file instanceof File)) {
+      return jsonErr(400, '未检测到上传文件');
+    }
+
+    if (file.size > MAX_UPLOAD_BYTES) {
+      return jsonErr(400, '头像图片大小不能超过 5MB');
+    }
+
+    const contentType = (file.type || 'image/jpeg').toLowerCase();
+    if (file.type && !ALLOWED_IMAGE_MIME.has(contentType)) {
+      return jsonErr(400, '仅支持 JPG/PNG/WebP/GIF 格式图片');
+    }
+
+    const rawExt = file.name && file.name.includes('.')
+      ? file.name.split('.').pop()?.toLowerCase() || 'jpg'
+      : 'jpg';
+    const fileExt = ALLOWED_EXT.has(rawExt) ? rawExt : 'jpg';
+    const safeOpenId = user.openid.replace(/[^a-zA-Z0-9_-]/g, '_');
+    const key = `avatars/${safeOpenId}_${Date.now()}.${fileExt}`;
+
+    await c.env.AVATARS.put(key, file.stream(), {
+      httpMetadata: { contentType: ALLOWED_IMAGE_MIME.has(contentType) ? contentType : 'image/jpeg' }
+    });
+
+    const avatarUrl = `${getPublicAssetBase(c.env)}/${key}`;
+    return jsonOk({ avatarUrl });
+  } catch (err) {
+    return handleRouteError(err, '文件上传失败');
+  }
+});
+
+// 5. 代理访问 R2 存储的头像资源（防路径遍历）
+userRoutes.get('/api/avatar/avatars/:filename', async (c) => {
+  try {
+    const filename = c.req.param('filename');
+    if (!filename || filename.includes('..') || filename.includes('/') || filename.includes('\\')) {
+      return c.text('Invalid filename', 400);
+    }
+
+    const key = `avatars/${filename}`;
+    const object = await c.env.AVATARS.get(key);
+    if (!object) {
+      return c.text('Avatar Not Found', 404);
+    }
+
+    const headers = new Headers();
+    object.writeHttpMetadata(headers);
+    headers.set('etag', object.httpEtag);
+    headers.set('Cache-Control', 'public, max-age=86400');
+
+    return new Response(object.body, { headers });
+  } catch (err) {
+    console.error('[Avatar Proxy Error]', err);
+    return c.text('Internal Server Error', 500);
+  }
+});
+
+// 6. 个人中心战绩历史与战友榜查询（统一有效已结算对局口径，排除系统虚拟用户）
+userRoutes.get('/api/user/history', async (c) => {
+  try {
+    await ensureSchema(c.env.DB);
+    const user = await authenticateUser(c.req.raw, c.env.DB);
+
+    if (c.executionCtx?.waitUntil) {
+      c.executionCtx.waitUntil(cleanupExpiredRooms(c.env.DB));
+      c.executionCtx.waitUntil(autoSettleInactiveRooms(c.env.DB, c.env.ROOM_DO));
+    } else {
+      cleanupExpiredRooms(c.env.DB).catch((e) => console.error('被动清理过期房间失败', e));
+      autoSettleInactiveRooms(c.env.DB, c.env.ROOM_DO).catch((e) => console.error('被动自动结算失败', e));
+    }
+
+    const page = Math.max(1, parseInt(c.req.query('page') || '1', 10) || 1);
+    const limit = Math.min(50, Math.max(1, parseInt(c.req.query('limit') || '20', 10) || 20));
+    const offset = (page - 1) * limit;
+
+    const [history, friends, summary] = await Promise.all([
+      c.env.DB
+        .prepare(
+          `SELECT r.id as room_id, r.room_code, u.nickname as owner_nickname,
+                  ROUND(ru.score, 2) as final_score,
+                  ROUND(r.accumulated_tea_money, 2) as accumulated_tea_money,
+                  r.created_at,
+                  r.status as room_status,
+                  CAST((strftime('%s', 'now') - strftime('%s', r.created_at)) / 60 AS INTEGER) as age_minutes,
+                  (SELECT COUNT(1) FROM room_users ru_cnt WHERE ru_cnt.room_id = r.id) as player_count,
+                  (SELECT group_concat(u2.nickname, '、')
+                   FROM room_users ru2
+                   JOIN users u2 ON ru2.user_id = u2.id
+                   WHERE ru2.room_id = r.id) as player_names
+           FROM room_users ru
+           JOIN rooms r ON ru.room_id = r.id
+           JOIN users u ON r.owner_id = u.id
+           WHERE ru.user_id = ?
+             AND (
+               (r.status = 0)
+               OR
+               (r.status = 1
+                AND EXISTS (SELECT 1 FROM transactions t WHERE t.room_id = r.id AND t.is_undone = 0)
+                AND (SELECT COUNT(1) FROM room_users ru3 WHERE ru3.room_id = r.id) > 1)
+             )
+           ORDER BY r.created_at DESC
+           LIMIT ? OFFSET ?`
+        )
+        .bind(user.id, limit, offset)
+        .all<any>(),
+
+      // 共同对局战友榜：与历史总积分保持一致，仅统计已结束且产生有效记分的多人房间
+      c.env.DB
+        .prepare(
+          `SELECT fu.user_id as friend_id, u.nickname, u.avatar_url,
+                  COUNT(DISTINCT ru.room_id) as play_count,
+                  ROUND(SUM(fu.score), 2) as net_score
+           FROM room_users ru
+           JOIN rooms r ON ru.room_id = r.id
+           JOIN room_users fu ON ru.room_id = fu.room_id
+           JOIN users u ON fu.user_id = u.id
+           WHERE ru.user_id = ?
+             AND fu.user_id != ?
+             AND fu.user_id > 0
+             AND r.status = 1
+             AND EXISTS (SELECT 1 FROM transactions t WHERE t.room_id = r.id AND t.is_undone = 0)
+             AND (SELECT COUNT(1) FROM room_users ru3 WHERE ru3.room_id = r.id) > 1
+           GROUP BY fu.user_id, u.nickname, u.avatar_url
+           ORDER BY play_count DESC`
+        )
+        .bind(user.id, user.id)
+        .all<any>(),
+
+      c.env.DB
+        .prepare(
+          `SELECT COUNT(1) as total,
+                  SUM(CASE WHEN ru.score > 0 THEN 1 ELSE 0 END) as wins,
+                  SUM(CASE WHEN ru.score < 0 THEN 1 ELSE 0 END) as losses,
+                  ROUND(COALESCE(SUM(ru.score), 0), 2) as total_score
+           FROM room_users ru
+           JOIN rooms r ON ru.room_id = r.id
+           WHERE ru.user_id = ?
+             AND r.status = 1
+             AND EXISTS (SELECT 1 FROM transactions t WHERE t.room_id = r.id AND t.is_undone = 0)
+             AND (SELECT COUNT(1) FROM room_users ru3 WHERE ru3.room_id = r.id) > 1`
+        )
+        .bind(user.id)
+        .first<any>()
+    ]);
+
+    const historyWithExpire = (history.results || []).map((r: any) => {
+      let expireMinutes: number | null = null;
+      if (r.room_status === 0 && (r.player_count || 0) <= 1) {
+        let age = r.age_minutes;
+        if (typeof age !== 'number' || Number.isNaN(age)) {
+          age = 0;
+          if (r.created_at) {
+            const createdAt = new Date(r.created_at.replace(' ', 'T') + 'Z');
+            age = Math.floor((Date.now() - createdAt.getTime()) / (1000 * 60));
+          }
+        }
+        expireMinutes = Math.max(0, 30 - age);
+      }
+      return {
+        ...r,
+        final_score: roundScore(r.final_score),
+        accumulated_tea_money: roundScore(r.accumulated_tea_money),
+        expire_minutes: expireMinutes
+      };
+    });
+
+    const formattedFriends = (friends.results || []).map((f: any) => ({
+      ...f,
+      net_score: roundScore(f.net_score)
+    }));
+
+    return jsonOk({
+      history: historyWithExpire,
+      friends: formattedFriends,
+      summary: {
+        total: summary?.total || 0,
+        wins: summary?.wins || 0,
+        losses: summary?.losses || 0,
+        total_score: roundScore(summary?.total_score)
+      }
+    });
+  } catch (err) {
+    return handleRouteError(err, '获取战绩历史失败');
+  }
+});
+
+// 7. 获取系统公开配置 (小程序端免登录)
+userRoutes.get('/api/config', async (c) => {
+  try {
+    await ensureSchema(c.env.DB);
+    const configs = await getSystemConfigs(c.env.DB);
+    return jsonOk({
+      announcement: configs.announcement,
+      maintenance_mode: parseInt(configs.maintenance_mode || '0', 10) || 0
+    });
+  } catch (err) {
+    if (err instanceof AppError) {
+      return handleRouteError(err);
+    }
+    return handleRouteError(err, '获取系统配置失败');
+  }
+});

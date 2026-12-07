@@ -4,7 +4,23 @@
     <div class="view-header">
       <h3 class="view-title">🏠 房间列表</h3>
       <div class="view-search flex-row">
-        <a-input v-model="query.room_code" placeholder="输入房间号搜索..." style="width: 240px; margin-right: 12px" allow-clear @press-enter="handleSearch">
+        <a-select
+          v-model="query.status"
+          placeholder="房间状态"
+          allow-clear
+          style="width: 130px; margin-right: 12px"
+          @change="handleSearch"
+        >
+          <a-option value="0">进行中</a-option>
+          <a-option value="1">已结算</a-option>
+        </a-select>
+        <a-input
+          v-model="query.room_code"
+          placeholder="输入房间号搜索..."
+          style="width: 220px; margin-right: 12px"
+          allow-clear
+          @press-enter="handleSearch"
+        >
           <template #prefix><icon-search /></template>
         </a-input>
         <a-button type="primary" @click="handleSearch" class="btn-primary">查询</a-button>
@@ -43,17 +59,17 @@
           </a-table-column>
           <a-table-column title="在房人数" data-index="player_count">
             <template #cell="{ record }">
-              <a-badge status="processing" :text="`${record.player_count} / 5 人`" />
+              <a-badge status="processing" :text="`${record.player_count} 人`" />
             </template>
           </a-table-column>
           <a-table-column title="茶水金库统计">
             <template #cell="{ record }">
               <div v-if="record.total_tea_money > 0">
                 <div class="tea-info">
-                  累计收取: <span class="tea-num">{{ record.accumulated_tea_money }}</span> / {{ record.total_tea_money }} 分
+                  累计收取: <span class="tea-num">{{ formatScore(record.accumulated_tea_money) }}</span> / {{ formatScore(record.total_tea_money) }} 分
                 </div>
                 <div class="tea-sub">
-                  模式: {{ record.tea_mode === 1 ? '比例扣除' : '固定额度' }} ({{ record.tea_money_per_tx }}{{ record.tea_mode === 1 ? '%' : '分' }}/笔)
+                  模式: {{ record.tea_mode === 1 ? '比例扣除' : '固定额度' }} ({{ formatScore(record.tea_money_per_tx) }}{{ record.tea_mode === 1 ? '%' : '分' }}/笔)
                 </div>
               </div>
               <span v-else class="text-muted">未开启</span>
@@ -62,7 +78,7 @@
           <a-table-column title="最大赢家" data-index="max_winner_score" :sortable="{ sortDirections: ['ascend', 'descend'], sorter: true }">
             <template #cell="{ record }">
               <span v-if="record.max_winner_name" class="win-color">
-                👑 {{ record.max_winner_name }} (+{{ record.max_winner_score }}分)
+                👑 {{ record.max_winner_name }} (+{{ formatScore(record.max_winner_score) }}分)
               </span>
               <span v-else class="text-muted">—</span>
             </template>
@@ -70,7 +86,7 @@
           <a-table-column title="最大输家" data-index="max_loser_score" :sortable="{ sortDirections: ['ascend', 'descend'], sorter: true }">
             <template #cell="{ record }">
               <span v-if="record.max_loser_name" class="loss-color">
-                💸 {{ record.max_loser_name }} ({{ record.max_loser_score }}分)
+                💸 {{ record.max_loser_name }} ({{ formatScore(record.max_loser_score) }}分)
               </span>
               <span v-else class="text-muted">—</span>
             </template>
@@ -80,17 +96,42 @@
               <span>{{ formatTime(record.created_at) }}</span>
             </template>
           </a-table-column>
-          <a-table-column title="操作" :width="110" align="center">
+          <a-table-column title="操作" :width="150" align="center">
             <template #cell="{ record }">
               <div class="action-group">
                 <a-tooltip content="查看对账单" position="top">
-                  <a-button type="outline" shape="circle" size="small" @click="showTransactions(record)" class="action-btn" style="margin-right: 8px">
+                  <a-button type="outline" shape="circle" size="small" @click="showTransactions(record)" class="action-btn">
                     <template #icon><icon-list /></template>
                   </a-button>
                 </a-tooltip>
-                <a-tooltip :content="record.status !== 1 && record.player_count !== 1 ? '进行中且多于一人的房间不可删除' : '删除房间'" position="top">
-                  <a-popconfirm content="确认删除该房间的所有数据（包含流水、玩家战绩和总积分）吗？此操作无法恢复。" position="br" type="warning" @ok="handleDeleteRoom(record)">
-                    <a-button type="outline" status="danger" shape="circle" size="small" class="delete-btn" :loading="record.deleteLoading" :disabled="record.status !== 1 && record.player_count !== 1">
+                <a-tooltip v-if="record.status === 0" content="强制结算该房间" position="top">
+                  <a-popconfirm
+                    :content="`确认强制结算房间 [${record.room_code}] 吗？结算后将锁定分数并推送给在线玩家。`"
+                    position="br"
+                    type="warning"
+                    @ok="handleForceSettle(record)"
+                  >
+                    <a-button type="outline" status="warning" shape="circle" size="small" :loading="record.settleLoading">
+                      <template #icon><icon-check-circle /></template>
+                    </a-button>
+                  </a-popconfirm>
+                </a-tooltip>
+                <a-tooltip :content="record.status !== 1 && record.player_count > 1 ? '进行中且多于一人的房间不可删除，请先强制结算' : '删除房间'" position="top">
+                  <a-popconfirm
+                    content="确认删除该房间的所有数据（包含流水、玩家战绩和总积分）吗？此操作无法恢复。"
+                    position="br"
+                    type="warning"
+                    @ok="handleDeleteRoom(record)"
+                  >
+                    <a-button
+                      type="outline"
+                      status="danger"
+                      shape="circle"
+                      size="small"
+                      class="delete-btn"
+                      :loading="record.deleteLoading"
+                      :disabled="record.status !== 1 && record.player_count > 1"
+                    >
                       <template #icon><icon-delete /></template>
                     </a-button>
                   </a-popconfirm>
@@ -128,9 +169,9 @@
       <div v-else>
         <a-table :data="transactions" :pagination="false" :bordered="false" class="modal-table">
           <template #columns>
-            <a-table-column title="序号" data-index="id" :width="90">
-              <template #cell="{ record, rowIndex }">
-                <span class="round-badge">R{{ transactions.length - rowIndex }}</span>
+            <a-table-column title="局数" data-index="round_name" :width="90">
+              <template #cell="{ record }">
+                <span :class="['round-badge', { 'round-undone': record.is_undone === 1 }]">{{ record.round_name }}</span>
               </template>
             </a-table-column>
             <a-table-column title="出分人 (扣分)" :width="140">
@@ -150,12 +191,12 @@
             </a-table-column>
             <a-table-column title="分值" :width="110">
               <template #cell="{ record }">
-                <span :class="['score-val', record.is_undone === 1 ? 'undone-text' : 'score-active']">{{ record.amount }} 分</span>
+                <span :class="['score-val', record.is_undone === 1 ? 'undone-text' : 'score-active']">{{ formatScore(record.amount) }} 分</span>
               </template>
             </a-table-column>
             <a-table-column title="已扣茶水" :width="120">
               <template #cell="{ record }">
-                <span :class="{ 'undone-text': record.is_undone === 1 }">{{ record.tea_deducted > 0 ? record.tea_deducted + ' 分' : '—' }}</span>
+                <span :class="{ 'undone-text': record.is_undone === 1 }">{{ record.tea_deducted > 0 ? formatScore(record.tea_deducted) + ' 分' : '—' }}</span>
               </template>
             </a-table-column>
             <a-table-column title="状态" :width="110">
@@ -183,7 +224,8 @@
 <script setup>
 import { onMounted, reactive, ref } from 'vue';
 import { Message } from '@arco-design/web-vue';
-import { API_BASE } from '../config';
+import { apiRequest } from '../utils/request';
+import { formatScore, formatTime } from '../utils/format';
 
 const list = ref([]);
 const total = ref(0);
@@ -191,6 +233,7 @@ const loading = ref(false);
 
 const query = reactive({
   room_code: '',
+  status: '',
   sortField: '',
   sortOrder: ''
 });
@@ -207,6 +250,7 @@ const handleSearch = () => {
 
 const handleReset = () => {
   query.room_code = '';
+  query.status = '';
   query.sortField = '';
   query.sortOrder = '';
   pagination.page = 1;
@@ -218,7 +262,7 @@ const handlePageChange = (page) => {
   fetchRooms();
 };
 
-const handleTableChange = (data, extra) => {
+const handleTableChange = (_data, extra) => {
   if (extra && extra.sorter) {
     query.sortField = extra.sorter.field || '';
     query.sortOrder = extra.sorter.direction || '';
@@ -232,33 +276,30 @@ const handleTableChange = (data, extra) => {
 
 const fetchRooms = async () => {
   loading.value = true;
-  const token = localStorage.getItem('admin_token');
   try {
-    const url = `${API_BASE}/api/admin/rooms?page=${pagination.page}&pageSize=${pagination.pageSize}&room_code=${query.room_code}&sortField=${query.sortField}&sortOrder=${query.sortOrder}`;
-    const response = await fetch(url, {
-      headers: {
-        'Authorization': `Bearer ${token}`
+    const data = await apiRequest('/api/admin/rooms', {
+      params: {
+        page: pagination.page,
+        pageSize: pagination.pageSize,
+        room_code: query.room_code.trim(),
+        status: query.status,
+        sortField: query.sortField,
+        sortOrder: query.sortOrder
       }
     });
-    const result = await response.json();
-    if (result.code === 0) {
-      list.value = (result.data.list || []).map(r => ({
-        ...r,
-        deleteLoading: false
-      }));
-      total.value = result.data.total;
-    } else {
-      Message.error(result.message || '获取房间列表失败');
-    }
+    list.value = (data.list || []).map((r) => ({
+      ...r,
+      deleteLoading: false,
+      settleLoading: false
+    }));
+    total.value = data.total || 0;
   } catch (err) {
-    console.error('Fetch rooms error', err);
-    Message.error('无法请求接口数据');
+    Message.error(err.message || '获取房间列表失败');
   } finally {
     loading.value = false;
   }
 };
 
-// Modal transactions state
 const modalVisible = ref(false);
 const txLoading = ref(false);
 const transactions = ref([]);
@@ -270,62 +311,57 @@ const showTransactions = async (room) => {
   txLoading.value = true;
   transactions.value = [];
 
-  const token = localStorage.getItem('admin_token');
   try {
-    const url = `${API_BASE}/api/admin/room/transactions?room_id=${room.id}`;
-    const response = await fetch(url, {
-      headers: {
-        'Authorization': `Bearer ${token}`
-      }
+    const rows = await apiRequest('/api/admin/room/transactions', {
+      params: { room_id: room.id }
     });
-    const result = await response.json();
-    if (result.code === 0) {
-      transactions.value = result.data;
-    } else {
-      Message.error(result.message || '获取流水失败');
+    // 与小程序一致：按时间正序给生效流水分配局数 R1, R2...，已撤销显示 —
+    const formatted = (rows || []).map((t) => ({ ...t }));
+    let roundCounter = 0;
+    for (let i = formatted.length - 1; i >= 0; i--) {
+      if (formatted[i].is_undone !== 1) {
+        roundCounter++;
+        formatted[i].round_name = `R${roundCounter}`;
+      } else {
+        formatted[i].round_name = '—';
+      }
     }
+    transactions.value = formatted;
   } catch (err) {
-    console.error('Fetch tx error', err);
-    Message.error('请求流水详情失败');
+    Message.error(err.message || '获取流水失败');
   } finally {
     txLoading.value = false;
   }
 };
 
-const handleDeleteRoom = async (room) => {
-  room.deleteLoading = true;
-  const token = localStorage.getItem('admin_token');
+const handleForceSettle = async (room) => {
+  room.settleLoading = true;
   try {
-    const url = `${API_BASE}/api/admin/room?room_id=${room.id}`;
-    const response = await fetch(url, {
-      method: 'DELETE',
-      headers: {
-        'Authorization': `Bearer ${token}`
-      }
+    await apiRequest('/api/admin/room/settle', {
+      method: 'POST',
+      body: { room_id: room.id }
     });
-    const result = await response.json();
-    if (result.code === 0) {
-      Message.success('房间及其关联的所有数据已成功彻底删除！');
-      fetchRooms(); // 重新加载表格数据
-    } else {
-      Message.error(result.message || '删除房间失败');
-      room.deleteLoading = false;
-    }
+    Message.success(`房间 [${room.room_code}] 已强制结算`);
+    fetchRooms();
   } catch (err) {
-    console.error('Delete room error', err);
-    Message.error('网络错误或无权限，删除房间失败');
-    room.deleteLoading = false;
+    Message.error(err.message || '强制结算失败');
+  } finally {
+    room.settleLoading = false;
   }
 };
 
-// Format UTC database time
-const formatTime = (timeStr) => {
-  if (!timeStr) return '—';
+const handleDeleteRoom = async (room) => {
+  room.deleteLoading = true;
   try {
-    const d = new Date(timeStr.replace(' ', 'T') + 'Z');
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-  } catch (e) {
-    return timeStr;
+    await apiRequest('/api/admin/room', {
+      method: 'DELETE',
+      params: { room_id: room.id }
+    });
+    Message.success('房间及其关联的所有数据已成功彻底删除！');
+    fetchRooms();
+  } catch (err) {
+    Message.error(err.message || '删除房间失败');
+    room.deleteLoading = false;
   }
 };
 
@@ -354,6 +390,11 @@ onMounted(() => {
   font-size: 20px;
   font-weight: 700;
   color: #1a202c;
+}
+
+.view-search {
+  display: flex;
+  align-items: center;
 }
 
 .table-container {
@@ -403,6 +444,13 @@ body[arco-theme='dark'] .tea-info {
   color: #a0aec0;
 }
 
+.action-group {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
 .action-btn {
   border-color: #0b9b77 !important;
   color: #0b9b77 !important;
@@ -435,6 +483,11 @@ body[arco-theme='dark'] .tea-info {
   background: rgba(0, 150, 199, 0.08);
   padding: 2px 6px;
   border-radius: 6px;
+}
+
+.round-undone {
+  color: #a0aec0;
+  background: rgba(160, 174, 192, 0.12);
 }
 
 .tx-arrow {
@@ -478,10 +531,7 @@ body[arco-theme='dark'] .time-text {
   font-weight: 600;
 }
 
-:deep(.modal-table .arco-table-th-title) {
-  white-space: nowrap !important;
-}
-
+:deep(.modal-table .arco-table-th-title),
 :deep(.modal-table .arco-table-cell) {
   white-space: nowrap !important;
 }

@@ -1,22 +1,23 @@
 -- 1. 用户表
 CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    openid TEXT UNIQUE NOT NULL,      -- 微信用户的唯一标识 (用作登录凭证)
-    nickname TEXT NOT NULL,           -- 昵称
-    avatar_url TEXT,                  -- 头像链接
+    openid TEXT UNIQUE NOT NULL,       -- 微信用户的唯一标识 (用作登录凭证)
+    nickname TEXT NOT NULL,            -- 昵称
+    avatar_url TEXT,                   -- 头像链接
+    status INTEGER DEFAULT 1,          -- 账号状态 (0: 禁用, 1: 正常)
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
 -- 2. 房间表
 CREATE TABLE IF NOT EXISTS rooms (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    room_code TEXT UNIQUE NOT NULL,    -- 6位随机数字房间号 (例如 "129843")
+    room_code TEXT UNIQUE NOT NULL,    -- 6位随机字母数字房间号 (例如 "A9K3M7")
     owner_id INTEGER NOT NULL,         -- 房主 (关联 users.id)
-    total_tea_money INTEGER DEFAULT 0, -- 总茶水钱上限金额
-    tea_money_per_tx INTEGER DEFAULT 0,-- 每笔交易扣除的茶水钱
+    total_tea_money REAL DEFAULT 0,    -- 总茶水钱上限金额
+    tea_money_per_tx REAL DEFAULT 0,   -- 每笔交易扣除的茶水钱或百分比
     tea_mode INTEGER DEFAULT 0,        -- 茶水扣除方式 (0: 固定金额, 1: 百分比)
-    accumulated_tea_money INTEGER DEFAULT 0, -- 当前已收取的茶水钱总数
-    version INTEGER DEFAULT 1,         -- 房间版本号 (每次分数变动/设置茶水/撤销，此值自增 1)
+    accumulated_tea_money REAL DEFAULT 0, -- 当前已收取的茶水钱总数
+    version INTEGER DEFAULT 1,         -- 房间版本号 (每次状态变动自增 1)
     status INTEGER DEFAULT 0,          -- 房间状态 (0: 进行中, 1: 已结算/结束)
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (owner_id) REFERENCES users(id)
@@ -26,7 +27,7 @@ CREATE TABLE IF NOT EXISTS rooms (
 CREATE TABLE IF NOT EXISTS room_users (
     room_id INTEGER NOT NULL,
     user_id INTEGER NOT NULL,
-    score INTEGER DEFAULT 0,           -- 玩家在该房间内的当前积分
+    score REAL DEFAULT 0,              -- 玩家在该房间内的当前积分
     joined_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     has_viewed_settle INTEGER DEFAULT 0, -- 是否已查看结算单 (0: 否, 1: 是)
     PRIMARY KEY (room_id, user_id),
@@ -39,12 +40,26 @@ CREATE TABLE IF NOT EXISTS transactions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     room_id INTEGER NOT NULL,
     from_user_id INTEGER NOT NULL,     -- 付分人 (扣分的人)
-    to_user_id INTEGER NOT NULL,       -- 得分人 (加分的人)
-    amount INTEGER NOT NULL,           -- 本次记分的原始额度
-    tea_deducted INTEGER DEFAULT 0,    -- 本次交易实际扣除的茶水钱
+    to_user_id INTEGER NOT NULL,       -- 得分人 (加分的人，0 表示茶水金库)
+    amount REAL NOT NULL,              -- 本次记分的原始额度
+    tea_deducted REAL DEFAULT 0,       -- 本次交易实际扣除的茶水钱
     is_undone INTEGER DEFAULT 0,       -- 是否已撤销 (0: 正常, 1: 已撤销)
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (room_id) REFERENCES rooms(id),
     FOREIGN KEY (from_user_id) REFERENCES users(id),
     FOREIGN KEY (to_user_id) REFERENCES users(id)
 );
+
+-- 5. 系统全局配置表
+CREATE TABLE IF NOT EXISTS system_configs (
+    key TEXT PRIMARY KEY,
+    value TEXT
+);
+
+-- 常用查询索引
+CREATE INDEX IF NOT EXISTS idx_rooms_owner_status ON rooms(owner_id, status);
+CREATE INDEX IF NOT EXISTS idx_rooms_status_created ON rooms(status, created_at);
+CREATE INDEX IF NOT EXISTS idx_tx_room_undone ON transactions(room_id, is_undone);
+CREATE INDEX IF NOT EXISTS idx_room_users_user_score ON room_users(user_id, score);
+CREATE INDEX IF NOT EXISTS idx_transactions_from ON transactions(from_user_id);
+CREATE INDEX IF NOT EXISTS idx_transactions_to ON transactions(to_user_id);

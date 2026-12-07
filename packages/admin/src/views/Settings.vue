@@ -7,16 +7,17 @@
     <div class="settings-content">
       <a-spin :loading="loading" style="width: 100%">
         <a-form :model="form" layout="vertical" class="settings-form" @submit="handleSave">
-          
           <!-- Section 1: 公告设置 -->
           <div class="settings-section glass-panel">
             <h3 class="section-title">📢 微信小程序公告</h3>
-            <p class="section-desc">编辑此公告文案，将在微信小程序的首页顶部进行展示，提示打牌玩家重要信息。</p>
+            <p class="section-desc">编辑此公告文案，将在微信小程序的首页顶部进行展示，提示打牌玩家重要信息（留空则不展示）。</p>
             <a-form-item field="announcement" label="公告内容">
-              <a-textarea 
-                v-model="form.announcement" 
-                placeholder="例如：打牌记账，自觉自觉！撤销分数需要找房主进行。" 
+              <a-textarea
+                v-model="form.announcement"
+                placeholder="例如：打牌记账，自觉记分！如记错可联系收款人或房主撤销。"
                 :auto-size="{ minRows: 3, maxRows: 6 }"
+                :max-length="300"
+                show-word-limit
                 class="custom-textarea"
               />
             </a-form-item>
@@ -27,11 +28,11 @@
             <h3 class="section-title">🔒 平台安全与限制</h3>
             <p class="section-desc">限制单个用户的活跃资源，防止出现恶意建房等滥用服务器资源的行为。</p>
             <a-form-item field="max_active_rooms" label="单用户最大活跃房间数">
-              <a-input-number 
-                v-model="form.max_active_rooms" 
-                :min="1" 
-                :max="50" 
-                placeholder="默认: 5" 
+              <a-input-number
+                v-model="form.max_active_rooms"
+                :min="1"
+                :max="50"
+                placeholder="默认: 5"
                 class="custom-number-input"
               />
               <template #extra>
@@ -45,11 +46,7 @@
             <h3 class="section-title">🛠️ 系统运行状态</h3>
             <p class="section-desc">紧急或例行维护时开启，开启后小程序将冻结房间的创建和玩家的加入。</p>
             <a-form-item field="maintenance_mode" label="系统维护模式">
-              <a-switch 
-                v-model="form.maintenance_mode" 
-                type="round"
-                class="custom-switch-input"
-              >
+              <a-switch v-model="form.maintenance_mode" type="round" class="custom-switch-input">
                 <template #checked>开启</template>
                 <template #unchecked>关闭</template>
               </a-switch>
@@ -68,7 +65,6 @@
               保存配置项
             </a-button>
           </div>
-
         </a-form>
       </a-spin>
     </div>
@@ -78,7 +74,7 @@
 <script setup>
 import { onMounted, reactive, ref } from 'vue';
 import { Message } from '@arco-design/web-vue';
-import { API_BASE } from '../config';
+import { apiRequest } from '../utils/request';
 
 const loading = ref(false);
 const saving = ref(false);
@@ -91,55 +87,39 @@ const form = reactive({
 
 const fetchConfig = async () => {
   loading.value = true;
-  const token = localStorage.getItem('admin_token');
   try {
-    const response = await fetch(`${API_BASE}/api/admin/config`, {
-      headers: {
-        'Authorization': `Bearer ${token}`
-      }
-    });
-    const result = await response.json();
-    if (result.code === 0) {
-      form.announcement = result.data.announcement || '';
-      form.max_active_rooms = parseInt(result.data.max_active_rooms || '5');
-      form.maintenance_mode = result.data.maintenance_mode === '1';
-    } else {
-      Message.error(result.message || '获取配置失败');
-    }
+    const data = await apiRequest('/api/admin/config');
+    form.announcement = data.announcement || '';
+    form.max_active_rooms = parseInt(data.max_active_rooms || '5', 10) || 5;
+    form.maintenance_mode = data.maintenance_mode === '1';
   } catch (err) {
-    console.error('Fetch config error', err);
-    Message.error('无法请求接口数据');
+    Message.error(err.message || '获取配置失败');
   } finally {
     loading.value = false;
   }
 };
 
 const handleSave = async () => {
+  const maxRooms = Number(form.max_active_rooms);
+  if (!Number.isInteger(maxRooms) || maxRooms < 1 || maxRooms > 50) {
+    Message.warning('单用户最大活跃房间数需在 1 ~ 50 之间');
+    return;
+  }
+
   saving.value = true;
-  const token = localStorage.getItem('admin_token');
   try {
-    const response = await fetch(`${API_BASE}/api/admin/config`, {
+    await apiRequest('/api/admin/config', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`
-      },
-      body: JSON.stringify({
+      body: {
         announcement: form.announcement,
-        max_active_rooms: String(form.max_active_rooms),
+        max_active_rooms: String(maxRooms),
         maintenance_mode: form.maintenance_mode ? '1' : '0'
-      })
+      }
     });
-    const result = await response.json();
-    if (result.code === 0) {
-      Message.success('配置已保存成功！');
-      fetchConfig();
-    } else {
-      Message.error(result.message || '保存配置失败');
-    }
+    Message.success('配置已保存成功！');
+    fetchConfig();
   } catch (err) {
-    console.error('Save config error', err);
-    Message.error('接口请求错误，无法保存');
+    Message.error(err.message || '保存配置失败');
   } finally {
     saving.value = false;
   }
@@ -213,7 +193,9 @@ body[arco-theme='dark'] .section-desc {
   color: #a0aec0;
 }
 
-.custom-textarea, .custom-number-input, .custom-switch-input {
+.custom-textarea,
+.custom-number-input,
+.custom-switch-input {
   border-radius: 8px;
 }
 
