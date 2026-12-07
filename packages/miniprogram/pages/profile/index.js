@@ -25,6 +25,8 @@ Page({
   },
 
   _hasLoadedOnce: false,
+  _openedSwipeRoomId: null,
+  _deletingRoom: false,
 
   onLoad: function () {
     this.setData({
@@ -79,8 +81,10 @@ Page({
       method: 'GET',
       loading: false
     }).then((data) => {
+      const myId = app.globalData.userInfo ? app.globalData.userInfo.id : 0;
       const formattedHistory = (data.history || []).map((item) => ({
         ...item,
+        is_owner: typeof item.is_owner === 'boolean' ? item.is_owner : item.owner_id === myId,
         final_score: sanitizeScore(item.final_score),
         accumulated_tea_money: sanitizeScore(item.accumulated_tea_money),
         created_at: item.created_at ? formatLocalTime(item.created_at) : ''
@@ -96,7 +100,6 @@ Page({
       const newRooms = isRefresh ? formattedHistory : [...this.data.historyRooms, ...formattedHistory];
       const hasMoreData = formattedHistory.length === limit;
 
-      const myId = app.globalData.userInfo ? app.globalData.userInfo.id : 0;
       const meItem = {
         friend_id: myId,
         nickname: (app.globalData.userInfo ? app.globalData.userInfo.nickname : '我') + ' (我)',
@@ -174,8 +177,71 @@ Page({
     wx.navigateBack({ delta: 1 });
   },
 
+  onSwipeOpen: function (e) {
+    this._openedSwipeRoomId = e.detail.name;
+  },
+
+  onSwipeClose: function (e) {
+    const { position, instance } = e.detail;
+    const room = e.currentTarget.dataset.room;
+
+    if (position !== 'right' || !room || !room.is_owner) {
+      instance.close();
+      setTimeout(() => {
+        this._openedSwipeRoomId = null;
+      }, 100);
+      return;
+    }
+
+    if (this._deletingRoom) {
+      instance.close();
+      return;
+    }
+
+    wx.showModal({
+      title: '删除房间',
+      content: `确定要删除房间 [${room.room_code}] 吗？删除后该房间的所有流水、成员积分和战绩记录将被永久清除，无法恢复。`,
+      confirmText: '确认删除',
+      confirmColor: '#ee0a24',
+      success: (res) => {
+        if (!res.confirm) {
+          instance.close();
+          this._openedSwipeRoomId = null;
+          return;
+        }
+
+        this._deletingRoom = true;
+        app.request({
+          url: '/api/room/delete',
+          method: 'POST',
+          data: { room_id: room.room_id },
+          loading: true,
+          loadingTitle: '正在删除...'
+        }).then(() => {
+          instance.close();
+          this._openedSwipeRoomId = null;
+          wx.showToast({ title: '房间已删除', icon: 'success' });
+          this.loadProfileData(true, false);
+        }).catch(() => {
+          instance.close();
+          this._openedSwipeRoomId = null;
+        }).finally(() => {
+          this._deletingRoom = false;
+        });
+      },
+      fail: () => {
+        instance.close();
+        this._openedSwipeRoomId = null;
+      }
+    });
+  },
+
   goToRoom: function (e) {
     const roomId = e.currentTarget.dataset.roomId;
+    // 如果当前卡片正处于左滑展开状态，点击卡片仅用于收起而不误跳进房间
+    if (this._openedSwipeRoomId && String(this._openedSwipeRoomId) === String(roomId)) {
+      return;
+    }
     const roomCode = e.currentTarget.dataset.roomCode;
     const roomStatus = e.currentTarget.dataset.roomStatus || 0;
     wx.navigateTo({

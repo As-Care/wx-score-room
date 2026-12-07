@@ -175,11 +175,34 @@
   font-weight: bold;
 }
 
-/* 历史卡片详情 */
+/* 历史卡片左滑容器与卡片详情 */
+.history-swipe-wrap {
+  margin: 0 30rpx 24rpx;
+  border-radius: 24rpx;
+  overflow: hidden;
+  box-shadow: 0 10rpx 36rpx rgba(11, 40, 34, 0.08),
+              0 0 10rpx var(--border-glow);
+}
+
 .history-card {
-  margin-bottom: 24rpx;
-  margin-top: 24rpx;
+  margin: 0 !important;
+  box-shadow: none !important;
   border: 1px solid rgba(0, 0, 0, 0.04);
+  border-radius: 24rpx;
+}
+
+.swipe-delete-btn {
+  width: 76px;
+  height: 100%;
+  background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%);
+  color: #ffffff;
+  gap: 8rpx;
+}
+
+.swipe-delete-text {
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #ffffff;
 }
 
 .room-code-tag {
@@ -354,7 +377,7 @@
 }
 
 .score-zero {
-  color: #ffffff;
+  color: #1e2a27;
 }
 
 /* 空状态占位 */

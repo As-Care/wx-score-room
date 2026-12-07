@@ -44,7 +44,7 @@ export default {
     ctx.waitUntil(
       (async () => {
         console.log('[Cron Cleanup] 开始执行定时清理与自动结算检测...');
-        await cleanupExpiredRooms(env.DB);
+        await cleanupExpiredRooms(env.DB).catch((e) => console.error('[Cron Cleanup] 清理失败:', e));
         await autoSettleInactiveRooms(env.DB, env.ROOM_DO);
         console.log('[Cron Cleanup] 定时任务执行完毕。');
       })()

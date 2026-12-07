@@ -99,7 +99,7 @@ roomRoutes.post('/api/room/create', async (c) => {
     }
 
     if (c.executionCtx?.waitUntil) {
-      c.executionCtx.waitUntil(cleanupExpiredRooms(c.env.DB));
+      c.executionCtx.waitUntil(cleanupExpiredRooms(c.env.DB).catch((e) => console.error('被动清理过期房间失败', e)));
       c.executionCtx.waitUntil(autoSettleInactiveRooms(c.env.DB, c.env.ROOM_DO));
     } else {
       cleanupExpiredRooms(c.env.DB).catch((e) => console.error('被动清理过期房间失败', e));
@@ -716,6 +716,43 @@ roomRoutes.post('/api/room/view-settle', async (c) => {
     return jsonOk({ status: 'ok' });
   } catch (err) {
     return handleRouteError(err, '操作失败');
+  }
+});
+
+// 9.1 房主删除自己的房间（严格校验仅房主可删除）
+roomRoutes.post('/api/room/delete', async (c) => {
+  try {
+    await ensureSchema(c.env.DB);
+    const user = await authenticateUser(c.req.raw, c.env.DB);
+    const body = await c.req.json().catch(() => ({} as Record<string, unknown>));
+    const roomId = parsePositiveInt(body.room_id);
+
+    if (!roomId) {
+      return jsonErr(400, '缺失有效的房间ID');
+    }
+
+    const room = await c.env.DB
+      .prepare('SELECT id, owner_id FROM rooms WHERE id = ?')
+      .bind(roomId)
+      .first<{ id: number; owner_id: number }>();
+
+    if (!room) {
+      return jsonErr(404, '房间不存在或已被删除');
+    }
+
+    if (room.owner_id !== user.id) {
+      return jsonErr(403, '只有房主才可以删除该房间');
+    }
+
+    await c.env.DB.batch([
+      c.env.DB.prepare('DELETE FROM transactions WHERE room_id = ?').bind(roomId),
+      c.env.DB.prepare('DELETE FROM room_users WHERE room_id = ?').bind(roomId),
+      c.env.DB.prepare('DELETE FROM rooms WHERE id = ?').bind(roomId)
+    ]);
+
+    return jsonOk({ success: true });
+  } catch (err) {
+    return handleRouteError(err, '删除房间失败');
   }
 });
 

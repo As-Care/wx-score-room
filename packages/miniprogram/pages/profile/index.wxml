@@ -70,37 +70,61 @@
       
       <!-- 1. 历史对局列表 -->
       <view class="history-list-view" wx:if="{{activeTab === 0}}">
-        <view class="glass-card history-card" wx:for="{{historyRooms}}" wx:key="room_id" bindtap="goToRoom" data-room-id="{{item.room_id}}" data-room-code="{{item.room_code}}" data-room-status="{{item.room_status}}">
-          <!-- 第一排：房间号 与 最终得分标签 -->
-          <view class="card-row-top justify-between align-center">
-            <view class="flex-row align-center">
-              <text class="room-code-tag">房间: {{item.room_code}}</text>
-              <view class="room-status-badge {{item.room_status === 1 ? 'status-finished' : 'status-ongoing'}}">
-                {{item.room_status === 1 ? '已结束' : '进行中'}}
+        <view class="history-swipe-wrap" wx:for="{{historyRooms}}" wx:key="room_id">
+          <van-swipe-cell
+            right-width="{{item.is_owner ? 76 : 0}}"
+            disabled="{{!item.is_owner}}"
+            async-close="{{true}}"
+            name="{{item.room_id}}"
+            data-room="{{item}}"
+            bind:open="onSwipeOpen"
+            bind:close="onSwipeClose"
+          >
+            <view
+              class="glass-card history-card"
+              bindtap="goToRoom"
+              data-room-id="{{item.room_id}}"
+              data-room-code="{{item.room_code}}"
+              data-room-status="{{item.room_status}}"
+            >
+              <!-- 第一排：房间号 与 最终得分标签 -->
+              <view class="card-row-top justify-between align-center">
+                <view class="flex-row align-center">
+                  <text class="room-code-tag">房间: {{item.room_code}}</text>
+                  <view class="room-status-badge {{item.room_status === 1 ? 'status-finished' : 'status-ongoing'}}">
+                    {{item.room_status === 1 ? '已结束' : '进行中'}}
+                  </view>
+                  <text class="expire-tip-inline" wx:if="{{item.expire_minutes > 0}}">{{item.expire_minutes}}分钟后过期</text>
+                </view>
+                <text class="final-score-title">最终得分</text>
               </view>
-              <text class="expire-tip-inline" wx:if="{{item.expire_minutes > 0}}">{{item.expire_minutes}}分钟后过期</text>
+              
+              <!-- 第二排：(房主/玩家) 与 (最终分值) -->
+              <view class="card-row-bottom justify-between align-center" style="margin-top: 16rpx;">
+                <!-- 左侧：房主、玩家列 -->
+                <view class="flex-column" style="flex: 1; min-width: 0; padding-right: 30rpx;">
+                  <text class="room-meta">房主: {{item.owner_nickname}}</text>
+                  <text class="room-players-list ellipsis">玩家: {{item.player_names || ''}}</text>
+                </view>
+                <!-- 右侧：分值大数字 (垂直居中对齐左侧两行文字) -->
+                <view class="score-container">
+                  <text class="final-score-num {{item.final_score > 0 ? 'score-positive' : (item.final_score < 0 ? 'score-negative' : 'score-zero')}}">{{item.final_score > 0 ? '+' + item.final_score : item.final_score}}</text>
+                </view>
+              </view>
+              
+              <view class="history-footer justify-between align-center" style="padding-top: 20rpx; border-top: 1px solid rgba(0, 0, 0, 0.04);">
+                <text class="tea-pool-report" wx:if="{{item.accumulated_tea_money > 0}}">🍵 本局茶水: {{item.accumulated_tea_money}} 分</text>
+                <text class="tea-pool-report" wx:else>🍵 无茶水设置</text>
+                <text class="play-date">{{item.created_at}}</text>
+              </view>
             </view>
-            <text class="final-score-title">最终得分</text>
-          </view>
-          
-          <!-- 第二排：(房主/玩家) 与 (最终分值) -->
-          <view class="card-row-bottom justify-between align-center" style="margin-top: 16rpx;">
-            <!-- 左侧：房主、玩家列 -->
-            <view class="flex-column" style="flex: 1; min-width: 0; padding-right: 30rpx;">
-              <text class="room-meta">房主: {{item.owner_nickname}}</text>
-              <text class="room-players-list ellipsis">玩家: {{item.player_names || ''}}</text>
+
+            <!-- 左滑露出的删除按钮（仅房主房间生效） -->
+            <view slot="right" class="swipe-delete-btn flex-column flex-center" wx:if="{{item.is_owner}}">
+              <van-icon name="delete-o" size="20px" color="#ffffff" />
+              <text class="swipe-delete-text">删除</text>
             </view>
-            <!-- 右侧：分值大数字 (垂直居中对齐左侧两行文字) -->
-            <view class="score-container">
-              <text class="final-score-num {{item.final_score > 0 ? 'score-positive' : (item.final_score < 0 ? 'score-negative' : 'score-zero')}}">{{item.final_score > 0 ? '+' + item.final_score : item.final_score}}</text>
-            </view>
-          </view>
-          
-          <view class="history-footer justify-between align-center" style="padding-top: 20rpx; border-top: 1px solid rgba(255, 255, 255, 0.03);">
-            <text class="tea-pool-report" wx:if="{{item.accumulated_tea_money > 0}}">🍵 本局茶水: {{item.accumulated_tea_money}} 分</text>
-            <text class="tea-pool-report" wx:else>🍵 无茶水设置</text>
-            <text class="play-date">{{item.created_at}}</text>
-          </view>
+          </van-swipe-cell>
         </view>
         
         <!-- 分页底部加载提示 -->

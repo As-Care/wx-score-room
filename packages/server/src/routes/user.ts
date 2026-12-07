@@ -172,7 +172,7 @@ userRoutes.get('/api/user/history', async (c) => {
     const user = await authenticateUser(c.req.raw, c.env.DB);
 
     if (c.executionCtx?.waitUntil) {
-      c.executionCtx.waitUntil(cleanupExpiredRooms(c.env.DB));
+      c.executionCtx.waitUntil(cleanupExpiredRooms(c.env.DB).catch((e) => console.error('被动清理过期房间失败', e)));
       c.executionCtx.waitUntil(autoSettleInactiveRooms(c.env.DB, c.env.ROOM_DO));
     } else {
       cleanupExpiredRooms(c.env.DB).catch((e) => console.error('被动清理过期房间失败', e));
@@ -186,7 +186,7 @@ userRoutes.get('/api/user/history', async (c) => {
     const [history, friends, summary] = await Promise.all([
       c.env.DB
         .prepare(
-          `SELECT r.id as room_id, r.room_code, u.nickname as owner_nickname,
+          `SELECT r.id as room_id, r.room_code, r.owner_id, u.nickname as owner_nickname,
                   ROUND(ru.score, 2) as final_score,
                   ROUND(r.accumulated_tea_money, 2) as accumulated_tea_money,
                   r.created_at,
@@ -268,6 +268,7 @@ userRoutes.get('/api/user/history', async (c) => {
       }
       return {
         ...r,
+        is_owner: r.owner_id === user.id,
         final_score: roundScore(r.final_score),
         accumulated_tea_money: roundScore(r.accumulated_tea_money),
         expire_minutes: expireMinutes

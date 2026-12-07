@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { ensureSchema } from '../db/schema';
-import { broadcastRoomUpdate, getSystemConfigs } from '../services/room';
+import { broadcastRoomUpdate, cleanupExpiredRooms, getSystemConfigs } from '../services/room';
 import type { AppEnv } from '../types';
 import { authenticateAdmin, issueAdminToken, verifyAdminLogin } from '../utils/auth';
 import { parsePositiveInt, roundScore } from '../utils/math';
@@ -411,6 +411,22 @@ adminRoutes.delete('/api/admin/room', async (c) => {
     return jsonOk({ success: true });
   } catch (err) {
     return handleRouteError(err, '删除房间失败');
+  }
+});
+
+// 10.5 管理端一键清理所有超时单人过期房间（创建超 30 分钟且人数 <= 1）
+adminRoutes.post('/api/admin/rooms/cleanup', async (c) => {
+  try {
+    await authenticateAdmin(c.req.raw, c.env);
+    await ensureSchema(c.env.DB);
+
+    const { deletedCount, roomIds } = await cleanupExpiredRooms(c.env.DB);
+    return jsonOk({
+      deleted_count: deletedCount,
+      room_ids: roomIds
+    });
+  } catch (err) {
+    return handleRouteError(err, '清理过期房间失败');
   }
 });
 

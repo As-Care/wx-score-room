@@ -128,7 +128,7 @@ export async function broadcastRoomUpdate(
 /**
  * 清理超过 30 分钟且只有 <= 1 人的空置房间
  */
-export async function cleanupExpiredRooms(db: D1Database): Promise<void> {
+export async function cleanupExpiredRooms(db: D1Database): Promise<{ deletedCount: number; roomIds: number[] }> {
   try {
     const expiredRooms = await db
       .prepare(
@@ -140,20 +140,25 @@ export async function cleanupExpiredRooms(db: D1Database): Promise<void> {
       .all<{ id: number }>();
 
     const results = expiredRooms.results || [];
-    if (results.length === 0) return;
+    if (results.length === 0) {
+      return { deletedCount: 0, roomIds: [] };
+    }
 
+    const roomIds = results.map((r) => r.id);
     const statements: D1PreparedStatement[] = [];
-    for (const r of results) {
+    for (const roomId of roomIds) {
       statements.push(
-        db.prepare('DELETE FROM transactions WHERE room_id = ?').bind(r.id),
-        db.prepare('DELETE FROM room_users WHERE room_id = ?').bind(r.id),
-        db.prepare('DELETE FROM rooms WHERE id = ?').bind(r.id)
+        db.prepare('DELETE FROM transactions WHERE room_id = ?').bind(roomId),
+        db.prepare('DELETE FROM room_users WHERE room_id = ?').bind(roomId),
+        db.prepare('DELETE FROM rooms WHERE id = ?').bind(roomId)
       );
     }
     await db.batch(statements);
-    console.log(`[Cleanup] 成功清理 ${results.length} 个超时单人无效房间`);
+    console.log(`[Cleanup] 成功清理 ${roomIds.length} 个超时单人无效房间`);
+    return { deletedCount: roomIds.length, roomIds };
   } catch (err) {
     console.error('[Cleanup] 清理超时房间出错:', err);
+    throw err;
   }
 }
 

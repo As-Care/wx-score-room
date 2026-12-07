@@ -25,6 +25,10 @@
         </a-input>
         <a-button type="primary" @click="handleSearch" class="btn-primary">查询</a-button>
         <a-button @click="handleReset" style="margin-left: 8px">重置</a-button>
+        <a-button status="warning" type="outline" style="margin-left: 12px" :loading="cleanupLoading" @click="confirmCleanupExpired">
+          <template #icon><icon-delete /></template>
+          清理过期房间
+        </a-button>
       </div>
     </div>
 
@@ -223,13 +227,14 @@
 
 <script setup>
 import { onMounted, reactive, ref } from 'vue';
-import { Message } from '@arco-design/web-vue';
+import { Message, Modal } from '@arco-design/web-vue';
 import { apiRequest } from '../utils/request';
 import { formatScore, formatTime } from '../utils/format';
 
 const list = ref([]);
 const total = ref(0);
 const loading = ref(false);
+const cleanupLoading = ref(false);
 
 const query = reactive({
   room_code: '',
@@ -348,6 +353,37 @@ const handleForceSettle = async (room) => {
   } finally {
     room.settleLoading = false;
   }
+};
+
+const confirmCleanupExpired = () => {
+  Modal.confirm({
+    title: '确认清理过期房间',
+    content: '将永久删除所有创建超过 30 分钟且人数 ≤ 1 人的进行中空置房间（包含其关联流水与成员记录），此操作不可恢复，是否继续？',
+    okText: '确认清理',
+    cancelText: '取消',
+    okButtonProps: { status: 'warning' },
+    onBeforeOk: async () => {
+      cleanupLoading.value = true;
+      try {
+        const data = await apiRequest('/api/admin/rooms/cleanup', {
+          method: 'POST'
+        });
+        const count = data?.deleted_count || 0;
+        if (count > 0) {
+          Message.success(`已成功清理 ${count} 个过期房间`);
+          fetchRooms();
+        } else {
+          Message.info('当前没有需要清理的过期房间');
+        }
+        return true;
+      } catch (err) {
+        Message.error(err.message || '清理过期房间失败');
+        return false;
+      } finally {
+        cleanupLoading.value = false;
+      }
+    }
+  });
 };
 
 const handleDeleteRoom = async (room) => {
