@@ -184,11 +184,11 @@ const buildChartOption = () => {
     },
     legend: {
       top: 0,
-      right: 4,
+      left: 'center',
       icon: 'roundRect',
       itemWidth: 12,
       itemHeight: 8,
-      itemGap: 18,
+      itemGap: 20,
       textStyle: {
         color: palette.textColor,
         fontSize: 12

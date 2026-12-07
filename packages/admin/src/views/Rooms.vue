@@ -221,7 +221,7 @@
                   </span>
                   <span class="player-name">{{ p.nickname }}</span>
                   <a-tag v-if="detailRoom && p.user_id === detailRoom.owner_id" color="gold" size="small">房主</a-tag>
-                  <a-tag v-if="p.is_guest === 1" color="arcoblue" size="small">游客</a-tag>
+                  <a-tag v-if="p.is_guest === 1" color="purple" size="small">虚拟牌友</a-tag>
                 </div>
                 <span :class="['scoreboard-score', p.score > 0 ? 'win-color' : p.score < 0 ? 'loss-color' : 'zero-color']">
                   {{ p.score > 0 ? '+' : '' }}{{ formatScore(p.score) }} 分
