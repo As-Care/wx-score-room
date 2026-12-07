@@ -111,12 +111,12 @@ export async function authenticateAdmin(request: Request, env: Bindings): Promis
 export async function authenticateUser(request: Request, db: D1Database): Promise<UserRow> {
   const authHeader = request.headers.get('Authorization');
   if (!authHeader) {
-    throw new AppError(401, '未携带登录授权凭证', 401);
+    throw new AppError(401, '未携带登录授权凭证', 200);
   }
 
   const token = authHeader.replace(/^Bearer\s+/i, '').trim();
   if (!token || token === 'system_tea_vault') {
-    throw new AppError(401, '授权凭证无效', 401);
+    throw new AppError(401, '授权凭证无效', 200);
   }
 
   const user = await db
@@ -125,7 +125,7 @@ export async function authenticateUser(request: Request, db: D1Database): Promis
     .first<UserRow>();
 
   if (!user) {
-    throw new AppError(401, '登录状态已失效，请重新登录', 401);
+    throw new AppError(401, '登录状态已失效，请重新登录', 200);
   }
 
   if (user.status === 0) {
@@ -180,8 +180,8 @@ export async function dbGetOrCreateUser(db: D1Database, openid: string): Promise
  * 微信登录 code 换取 openid (无密钥时降级开发模式)
  */
 export async function fetchOpenId(code: string, bindings: Bindings): Promise<string> {
-  const appid = bindings.WX_APPID || '';
-  const secret = bindings.WX_SECRET || '';
+  const appid = (bindings.WX_APPID || '').trim();
+  const secret = (bindings.WX_SECRET || '').trim();
 
   if (!appid || !secret || code.startsWith('test_') || code === 'the code is a mock one') {
     return `mock_openid_${code}`;
@@ -195,7 +195,8 @@ export async function fetchOpenId(code: string, bindings: Bindings): Promise<str
       return body.openid;
     }
     console.error('[fetchOpenId] 微信验证接口返回错误:', body);
-    throw new AppError(400, '微信登录校验失败，请重试');
+    const errCodeTag = body.errcode ? `(${body.errcode})` : '';
+    throw new AppError(400, `微信登录校验失败${errCodeTag}，请重试`);
   } catch (err) {
     if (err instanceof AppError) throw err;
     console.error('[fetchOpenId] 微信 Code 校验请求失败:', err);

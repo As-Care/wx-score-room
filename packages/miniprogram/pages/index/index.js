@@ -107,7 +107,14 @@ Page({
         });
         resolve();
       }).catch(() => {
-        if (!app.globalData.token) {
+        // 仅在微信开发者工具本地开发版 (develop) 且无 token 时允许降级假账号，避免正式版/体验版异常时重复创建假用户
+        let isDevelop = false;
+        try {
+          const accountInfo = wx.getAccountInfoSync();
+          isDevelop = accountInfo?.miniProgram?.envVersion === 'develop';
+        } catch (e) {}
+
+        if (isDevelop && !app.globalData.token) {
           const devToken = 'test_' + Math.random().toString(36).substring(2, 8);
           app.login(devToken).then((user) => {
             this.setData({
