@@ -1498,3 +1498,253 @@
   font-size: 24rpx;
   color: #809a96;
 }
+
+.btn-rename {
+  background: rgba(11, 155, 119, 0.1);
+  color: #0b9b77;
+  border: 1px solid rgba(11, 155, 119, 0.25);
+}
+
+/* 对局时长与有效手数统计条 */
+.match-stats-bar {
+  margin-top: 18rpx;
+  padding-top: 14rpx;
+  border-top: 1px dashed rgba(11, 40, 34, 0.08);
+}
+
+.match-stats-item {
+  font-size: 22rpx;
+  color: #6b847e;
+  font-weight: 500;
+}
+
+.settle-duration-meta {
+  font-size: 22rpx;
+  color: #6b847e;
+  margin-bottom: 12rpx;
+}
+
+/* 走势图容器默认背景 */
+.canvas-container {
+  background: rgba(255, 255, 255, 0.45);
+}
+
+.canvas-container-dark {
+  background: rgba(16, 25, 23, 0.55);
+}
+
+/* 按指定玩家筛选流水面板 */
+.player-filter-panel {
+  margin-bottom: 8rpx;
+}
+
+.player-filter-scroll {
+  width: 100%;
+  white-space: nowrap;
+}
+
+.player-filter-row {
+  display: inline-flex;
+  gap: 10rpx;
+  padding: 4rpx 2rpx 10rpx;
+}
+
+.player-filter-chip {
+  padding: 8rpx 20rpx;
+  border-radius: 999rpx;
+  font-size: 22rpx;
+  color: #596c68;
+  background: rgba(0, 0, 0, 0.04);
+  border: 1px solid rgba(0, 0, 0, 0.06);
+  flex-shrink: 0;
+}
+
+.player-filter-chip.active {
+  background: rgba(11, 155, 119, 0.14);
+  color: #0b9b77;
+  border-color: rgba(11, 155, 119, 0.4);
+  font-weight: 700;
+}
+
+.player-filter-summary {
+  padding: 10rpx 16rpx;
+  border-radius: 12rpx;
+  background: rgba(11, 155, 119, 0.06);
+  font-size: 21rpx;
+}
+
+.pfs-label {
+  color: #4b6b66;
+  font-weight: 600;
+}
+
+.pfs-detail {
+  color: #0b9b77;
+  font-weight: 700;
+}
+
+/* =========================================================
+   房间页夜间护眼主题适配
+   ========================================================= */
+.theme-dark .section-title,
+.theme-dark .tea-total,
+.theme-dark .player-nickname,
+.theme-dark .score-zero,
+.theme-dark .tx-flow,
+.theme-dark .popup-title,
+.theme-dark .switch-title,
+.theme-dark .member-name,
+.theme-dark .settle-title,
+.theme-dark .mvp-name,
+.theme-dark .rank-name,
+.theme-dark .scheme-title-text {
+  color: #e6f1ee;
+}
+
+.theme-dark .tea-mode-desc,
+.theme-dark .card-section-title,
+.theme-dark .match-stats-item,
+.theme-dark .settle-duration-meta,
+.theme-dark .member-score-sub,
+.theme-dark .switch-desc,
+.theme-dark .pfs-label {
+  color: #8ea9a2;
+}
+
+.theme-dark .match-stats-bar {
+  border-top-color: rgba(255, 255, 255, 0.08);
+}
+
+.theme-dark .tea-progress-wrapper {
+  background-color: rgba(255, 255, 255, 0.1);
+}
+
+.theme-dark .player-card {
+  border-color: rgba(255, 255, 255, 0.09) !important;
+}
+
+.theme-dark .player-avatar-text {
+  background: linear-gradient(135deg, #1b2f2a 0%, #24453d 100%);
+}
+
+.theme-dark .bill-tabs {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.theme-dark .bill-tab {
+  color: #8ea9a2;
+}
+
+.theme-dark .bill-tab.active {
+  background: rgba(16, 212, 160, 0.18);
+  color: #10d4a0;
+}
+
+.theme-dark .player-filter-chip {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.1);
+  color: #9cb6af;
+}
+
+.theme-dark .player-filter-chip.active {
+  background: rgba(16, 212, 160, 0.18);
+  border-color: rgba(16, 212, 160, 0.45);
+  color: #10d4a0;
+}
+
+.theme-dark .player-filter-summary {
+  background: rgba(16, 212, 160, 0.1);
+}
+
+.theme-dark .pfs-detail {
+  color: #10d4a0;
+}
+
+.theme-dark .tx-item {
+  border-bottom-color: rgba(255, 255, 255, 0.06);
+}
+
+.theme-dark .tx-round-tag {
+  background: rgba(16, 212, 160, 0.14);
+}
+
+.theme-dark .tx-round-text {
+  color: #10d4a0;
+}
+
+.theme-dark .tx-undone-mask {
+  background: rgba(16, 25, 23, 0.72);
+}
+
+.theme-dark .qr-popup-content {
+  background-color: #182421;
+}
+
+.theme-dark .room-code-display {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.theme-dark .code-number {
+  color: #10d4a0;
+}
+
+.theme-dark .tea-mode-tabs,
+.theme-dark .proxy-mode-tabs {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.theme-dark .tea-mode-tab.active,
+.theme-dark .proxy-mode-tab.active {
+  background: #223430;
+  color: #10d4a0;
+}
+
+.theme-dark .tea-mode-label {
+  color: #e6f1ee !important;
+}
+
+.theme-dark .proxy-chip,
+.theme-dark .quick-score-tag,
+.theme-dark .tag-btn {
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.1);
+  color: #cde0db;
+}
+
+.theme-dark .proxy-chip.active,
+.theme-dark .quick-score-tag.active,
+.theme-dark .tag-btn.active {
+  background: #0b9b77;
+  border-color: #0b9b77;
+  color: #ffffff;
+}
+
+.theme-dark .room-nickname-input {
+  color: #e6f1ee;
+  border-bottom-color: rgba(255, 255, 255, 0.16);
+}
+
+.theme-dark .member-row {
+  border-bottom-color: rgba(255, 255, 255, 0.07);
+}
+
+.theme-dark .leave-disabled-tip {
+  background: rgba(255, 255, 255, 0.06);
+  color: #8ea9a2;
+}
+
+.theme-dark .rank-item,
+.theme-dark .scheme-item {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+.theme-dark .tea-recipient-selector-panel {
+  background: rgba(16, 212, 160, 0.07);
+  border-color: rgba(16, 212, 160, 0.22);
+}
+
+.theme-dark .full-page-loading {
+  background: #101917;
+}

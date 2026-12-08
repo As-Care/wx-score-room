@@ -162,7 +162,7 @@
     <!-- Room Detail Drawer (积分榜 + 极简结算方案 + 记账流水 + 导出 CSV) -->
     <a-drawer
       v-model:visible="drawerVisible"
-      :width="920"
+      :width="drawerWidth"
       :footer="false"
       unmount-on-close
       class="room-detail-drawer"
@@ -328,11 +328,25 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { Message, Modal } from '@arco-design/web-vue';
 import { apiRequest } from '../utils/request';
 import { formatScore, formatTime } from '../utils/format';
 import { calculateSettleSchemes } from '../utils/settle';
+
+const route = useRoute();
+const router = useRouter();
+
+const calcDrawerWidth = () => {
+  if (typeof window === 'undefined') return 920;
+  return Math.min(920, Math.max(320, Math.floor(window.innerWidth * 0.94)));
+};
+
+const drawerWidth = ref(calcDrawerWidth());
+const handleWindowResize = () => {
+  drawerWidth.value = calcDrawerWidth();
+};
 
 const list = ref([]);
 const total = ref(0);
@@ -588,8 +602,29 @@ const handleDeleteRoom = async (room) => {
   }
 };
 
+const openDrawerFromRouteQuery = () => {
+  const qRoomId = parseInt(String(route.query.room_id || ''), 10);
+  if (!Number.isInteger(qRoomId) || qRoomId <= 0) return;
+  const qRoomCode = String(route.query.room_code || `#${qRoomId}`);
+  showTransactions({ id: qRoomId, room_code: qRoomCode });
+  router.replace({ path: '/dashboard/rooms' });
+};
+
+watch(
+  () => route.query.room_id,
+  () => {
+    openDrawerFromRouteQuery();
+  }
+);
+
 onMounted(() => {
+  window.addEventListener('resize', handleWindowResize);
   fetchRooms();
+  openDrawerFromRouteQuery();
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', handleWindowResize);
 });
 </script>
 

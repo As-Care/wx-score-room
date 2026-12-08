@@ -11,13 +11,16 @@
     }
   };
 </wxs>
-<view class="page-container room-page {{roomStatus === 1 ? 'room-page-scrollable' : ''}}" bindtap="onPageTouch">
+<view class="page-container room-page {{roomStatus === 1 ? 'room-page-scrollable' : ''}} {{theme === 'dark' ? 'theme-dark' : ''}}" bindtap="onPageTouch">
   <!-- 自定义高端导航栏 -->
   <view class="custom-navbar" style="height: {{statusBarHeight + navBarHeight}}px; padding-top: {{statusBarHeight}}px;">
     <view class="navbar-back flex-center" bindtap="goBack">
-      <van-icon name="arrow-left" color="#1e2a27" size="18px" />
+      <van-icon name="arrow-left" color="{{theme === 'dark' ? '#e6f1ee' : '#1e2a27'}}" size="18px" />
     </view>
     <view class="navbar-title">🏠 房间: {{roomCode}}</view>
+    <view class="navbar-theme-btn" catchtap="onToggleTheme">
+      <text class="navbar-theme-icon">{{theme === 'dark' ? '☀️' : '🌙'}}</text>
+    </view>
   </view>
 
   <view class="content-wrapper" style="padding-top: {{statusBarHeight + navBarHeight + 10}}px;">
@@ -60,6 +63,12 @@
       <view class="tea-completed-badge flex-center" wx:if="{{roomInfo.total_tea_money > 0 && roomInfo.accumulated_tea_money >= roomInfo.total_tea_money}}">
         <van-icon name="success" size="14px" style="margin-right: 6rpx;" />
         <text>茶水已收齐！</text>
+      </view>
+
+      <!-- 对局时长与有效手数统计栏 -->
+      <view class="match-stats-bar flex-row align-center justify-between" wx:if="{{matchDurationText}}">
+        <text class="match-stats-item">⏱ {{roomStatus === 1 ? '对局耗时' : '已进行'}} {{matchDurationText}}</text>
+        <text class="match-stats-item">🎴 有效记分 {{validTxCount}} 笔</text>
       </view>
     </view>
 
@@ -154,7 +163,7 @@
         <van-icon name="{{isTrendExpanded ? 'arrow-up' : 'arrow-down'}}" color="#809a96" size="14px" class="toggle-icon {{isTrendExpanded ? 'rotate' : ''}}" />
       </view>
       <view class="trend-chart-body-wrapper">
-        <view class="canvas-container" style="position: relative; width: 100%; height: 520rpx; background: rgba(255, 255, 255, 0.45); border-radius: 24rpx; box-sizing: border-box; overflow: hidden; padding: 10rpx;">
+        <view class="canvas-container {{theme === 'dark' ? 'canvas-container-dark' : ''}}" style="position: relative; width: 100%; height: 520rpx; border-radius: 24rpx; box-sizing: border-box; overflow: hidden; padding: 10rpx;">
           <ec-canvas id="trendChartDom" canvas-id="trendChartCanvas" ec="{{ ec }}"></ec-canvas>
         </view>
       </view>
@@ -162,17 +171,39 @@
 
     <!-- 对账流水账 -->
     <view class="glass-card tx-history-card">
-      <view class="bill-header-row justify-between align-center" style="margin-bottom: 20rpx;">
+      <view class="bill-header-row justify-between align-center" style="margin-bottom: 16rpx;">
         <text class="card-section-title">📜 记账流水对账单</text>
         <!-- 账单筛选 Tab 切换 -->
         <view class="bill-tabs flex-row">
           <view class="bill-tab {{activeBillTab === 'total' ? 'active' : ''}}" bindtap="switchBillTab" data-tab="total">总账单</view>
-          <view class="bill-tab {{activeBillTab === 'personal' ? 'active' : ''}}" bindtap="switchBillTab" data-tab="personal">个人账单</view>
+          <view class="bill-tab {{activeBillTab === 'personal' ? 'active' : ''}}" bindtap="switchBillTab" data-tab="personal">个人</view>
+          <view class="bill-tab {{activeBillTab === 'player' ? 'active' : ''}}" bindtap="switchBillTab" data-tab="player">按人筛选</view>
+        </view>
+      </view>
+
+      <!-- 按指定玩家筛选胶囊条 -->
+      <view class="player-filter-panel" wx:if="{{activeBillTab === 'player' && players.length > 0}}">
+        <scroll-view scroll-x="true" class="player-filter-scroll" enhanced show-scrollbar="{{false}}">
+          <view class="player-filter-row flex-row">
+            <view
+              class="player-filter-chip {{filterPlayerId === item.user_id ? 'active' : ''}}"
+              wx:for="{{players}}"
+              wx:key="user_id"
+              bindtap="onSelectFilterPlayer"
+              data-id="{{item.user_id}}"
+            >
+              {{item.nickname}}{{item.user_id === myUserId ? '(我)' : ''}}
+            </view>
+          </view>
+        </scroll-view>
+        <view class="player-filter-summary flex-row align-center justify-between" wx:if="{{filterPlayerSummary}}">
+          <text class="pfs-label">与【{{filterPlayerSummary.nickname}}】相关 · 有效 {{filterPlayerSummary.count}} 笔</text>
+          <text class="pfs-detail">收 +{{filterPlayerSummary.income}} · 出 -{{filterPlayerSummary.expense}}</text>
         </view>
       </view>
       
-      <view class="tx-list" style="margin-top: 20rpx;">
-        <view class="tx-item justify-between align-center {{item.is_undone === 1 ? 'undone-item' : ''}}" wx:for="{{activeBillTab === 'total' ? transactions : personalTransactions}}" wx:key="id">
+      <view class="tx-list" style="margin-top: 12rpx;">
+        <view class="tx-item justify-between align-center {{item.is_undone === 1 ? 'undone-item' : ''}}" wx:for="{{displayTransactions}}" wx:key="id">
           <!-- 撤销状态遮罩层 -->
           <view class="tx-undone-mask flex-center" wx:if="{{item.is_undone === 1}}">
             <text class="tx-undone-text">已撤销</text>
@@ -185,20 +216,20 @@
 
           <view class="tx-detail-box flex-column">
             <view class="tx-flow align-center">
-              <text class="tx-user-name {{item.from_user_id === myUserId ? 'my-name' : ''}}">{{item.from_nickname}}</text>
+              <text class="tx-user-name {{item.from_user_id === perspectiveUserId ? 'my-name' : ''}}">{{item.from_nickname}}</text>
               <text class="tx-arrow">➔</text>
-              <text class="tx-user-name {{item.to_user_id === myUserId ? 'my-name' : ''}}">{{item.to_nickname}}</text>
+              <text class="tx-user-name {{item.to_user_id === perspectiveUserId ? 'my-name' : ''}}">{{item.to_nickname}}</text>
             </view>
             <text class="tx-time">{{item.created_at}}</text>
           </view>
           
           <view class="tx-right-box">
             <view class="tx-scores flex-column align-end">
-              <!-- 个人账单模式：展示支出- / 收入+ 符号与特定着色 -->
-              <block wx:if="{{activeBillTab === 'personal'}}">
-                <text class="tx-amount {{item.from_user_id === myUserId ? 'tx-amount-expense' : 'tx-amount-income'}}">{{item.from_user_id === myUserId ? '-' : '+'}}{{item.amount}} 分</text>
+              <!-- 个人 / 按人筛选模式：以所选玩家视角展示支出- / 收入+ -->
+              <block wx:if="{{activeBillTab !== 'total'}}">
+                <text class="tx-amount {{item.from_user_id === perspectiveUserId ? 'tx-amount-expense' : 'tx-amount-income'}}">{{item.from_user_id === perspectiveUserId ? '-' : '+'}}{{item.amount}} 分</text>
               </block>
-              <!-- 总账单模式：按现在的规则展示（无 + / - 符号） -->
+              <!-- 总账单模式：不带正负号 -->
               <block wx:else>
                 <text class="tx-amount">{{item.amount}} 分</text>
               </block>
@@ -210,8 +241,8 @@
             </view>
           </view>
         </view>
-        <view class="tx-empty flex-center" wx:if="{{(activeBillTab === 'total' && transactions.length === 0) || (activeBillTab === 'personal' && personalTransactions.length === 0)}}">
-          <text>暂无记账记录，点击上方玩家头像开始吧~</text>
+        <view class="tx-empty flex-center" wx:if="{{displayTransactions.length === 0}}">
+          <text>{{activeBillTab === 'player' ? '该玩家暂无相关记账记录' : '暂无记账记录，点击上方玩家头像开始吧~'}}</text>
         </view>
       </view>
     </view>
@@ -512,7 +543,10 @@
           <view class="member-actions flex-row align-center" wx:if="{{isOwner}}">
             <text class="member-muted-tip" wx:if="{{item.user_id === myUserId}}">本人</text>
             <block wx:else>
-              <view class="member-mini-btn btn-proxy" wx:if="{{item.is_guest === 1}}" bindtap="onOpenGuestProxyScore" data-user="{{item}}">代出分</view>
+              <block wx:if="{{item.is_guest === 1}}">
+                <view class="member-mini-btn btn-proxy" bindtap="onOpenGuestProxyScore" data-user="{{item}}">代出分</view>
+                <view class="member-mini-btn btn-rename" bindtap="onOpenRenameGuest" data-user="{{item}}">改名</view>
+              </block>
               <view class="member-mini-btn btn-transfer" wx:else bindtap="onTransferOwner" data-user="{{item}}">转房主</view>
 
               <view class="member-mini-btn btn-kick" wx:if="{{item.has_tx === 0 && item.score === 0}}" bindtap="onKickMember" data-user="{{item}}">移出</view>
@@ -541,6 +575,41 @@
     </view>
   </van-popup>
 
+  <!-- 弹窗 7：修改虚拟牌友昵称弹窗 -->
+  <van-popup
+    show="{{ showRenameGuestModal }}"
+    round
+    position="bottom"
+    bind:close="onCloseRenameGuestPopup"
+    custom-style="padding-bottom: {{keyboardHeight > 0 ? keyboardHeight + 'px' : '40rpx'}}; border-radius: 40rpx 40rpx 0 0; transition: padding-bottom 0.12s ease-out;"
+  >
+    <view class="guest-popup-content flex-column" style="padding: 40rpx;">
+      <text class="popup-title" style="margin-bottom: 10rpx;">✏️ 修改虚拟牌友昵称</text>
+      <text class="guest-popup-desc">修改后将实时同步给房间内所有玩家，历史流水名称也会随之更新。</text>
+
+      <van-field
+        label="新昵称"
+        placeholder="请输入新昵称（最多16字）"
+        value="{{inputRenameGuestNickname}}"
+        maxlength="{{16}}"
+        bind:change="onRenameGuestInput"
+        input-align="right"
+        adjust-position="{{false}}"
+        bind:focus="onInputFocus"
+        bind:blur="onInputBlur"
+      />
+
+      <view class="popup-actions flex-row justify-between" style="margin-top: 40rpx; width: 100%;">
+        <view style="width: 48%;">
+          <van-button custom-class="btn-outline" block bindtap="onCloseRenameGuestPopup">取消</van-button>
+        </view>
+        <view style="width: 48%;">
+          <van-button custom-class="btn-green" block disabled="{{!inputRenameGuestNickname}}" bindtap="submitRenameGuest">确认修改</van-button>
+        </view>
+      </view>
+    </view>
+  </van-popup>
+
   <!-- 全屏加载层，防止页面拉取时闪烁和白屏，用户体验极佳 -->
   <view class="full-page-loading flex-column flex-center" wx:if="{{ isLoadingData }}">
     <van-loading size="36px" type="spinner" color="#0b9b77" vertical>
@@ -555,11 +624,12 @@
   round
   closeable
   bind:close="onCloseSettleReport"
-  custom-style="width: 85%; padding: 40rpx; border-radius: 40rpx; background: radial-gradient(circle at 50% 30%, #f7f9f8 0%, #edf2f0 100%); margin-top: 30rpx !important;"
+  custom-style="width: 85%; padding: 40rpx; border-radius: 40rpx; background: {{theme === 'dark' ? 'radial-gradient(circle at 50% 30%, #1c2c28 0%, #121d1a 100%)' : 'radial-gradient(circle at 50% 30%, #f7f9f8 0%, #edf2f0 100%)'}}; margin-top: 30rpx !important;"
 >
-  <view class="settle-popup-content flex-column flex-center">
+  <view class="settle-popup-content flex-column flex-center {{theme === 'dark' ? 'theme-dark' : ''}}">
     <view class="crown-box flex-center">👑</view>
-    <text class="settle-title" style="margin-bottom: 10rpx;">游戏结算单</text>
+    <text class="settle-title" style="margin-bottom: 8rpx;">游戏结算单</text>
+    <text class="settle-duration-meta" wx:if="{{matchDurationText || validTxCount > 0}}">⏱ 耗时 {{matchDurationText || '不到1分钟'}} · 共 {{validTxCount}} 笔有效记分</text>
     
     <!-- 滚动视图包容大赢家、排行榜和结算方案，防小屏幕溢出 -->
     <scroll-view scroll-y="true" style="max-height: 55vh; width: 100%;">

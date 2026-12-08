@@ -858,6 +858,69 @@ roomRoutes.post('/api/room/guest/add', async (c) => {
   }
 });
 
+// 9.2.1 房主修改虚拟/游客牌友昵称
+roomRoutes.post('/api/room/guest/rename', async (c) => {
+  try {
+    await ensureSchema(c.env.DB);
+    const user = await authenticateUser(c.req.raw, c.env.DB);
+    const body = await c.req.json().catch(() => ({} as Record<string, unknown>));
+    const roomId = parsePositiveInt(body.room_id);
+    const targetUserId = parsePositiveInt(body.target_user_id);
+    const nickname = typeof body.nickname === 'string' ? body.nickname.trim() : '';
+
+    if (!roomId || !targetUserId) {
+      return jsonErr(400, '缺少有效的房间或成员参数');
+    }
+    if (!nickname) {
+      return jsonErr(400, '请输入虚拟牌友昵称');
+    }
+    if (nickname.length > 16) {
+      return jsonErr(400, '昵称长度不能超过 16 个字符');
+    }
+
+    const [room, targetMember] = await Promise.all([
+      c.env.DB.prepare('SELECT id, owner_id, status FROM rooms WHERE id = ?').bind(roomId).first<RoomRow>(),
+      c.env.DB
+        .prepare(
+          `SELECT ru.user_id, COALESCE(u.is_guest, 0) as is_guest
+           FROM room_users ru
+           JOIN users u ON ru.user_id = u.id
+           WHERE ru.room_id = ? AND ru.user_id = ?`
+        )
+        .bind(roomId, targetUserId)
+        .first<{ user_id: number; is_guest: number }>()
+    ]);
+
+    if (!room) {
+      return jsonErr(404, '房间不存在');
+    }
+    if (room.status === 1) {
+      return jsonErr(403, '房间对局已结算，不可修改昵称');
+    }
+    if (room.owner_id !== user.id) {
+      return jsonErr(403, '只有房主可以修改虚拟牌友昵称');
+    }
+    if (!targetMember) {
+      return jsonErr(404, '该成员不在当前房间内');
+    }
+    if (targetMember.is_guest !== 1) {
+      return jsonErr(400, '仅支持修改虚拟牌友昵称');
+    }
+
+    await c.env.DB.batch([
+      c.env.DB
+        .prepare('UPDATE users SET nickname = ? WHERE id = ? AND COALESCE(is_guest, 0) = 1')
+        .bind(nickname, targetUserId),
+      c.env.DB.prepare('UPDATE rooms SET version = version + 1 WHERE id = ?').bind(roomId)
+    ]);
+
+    await broadcastRoomUpdate(roomId, c.env.DB, c.env.ROOM_DO);
+    return jsonOk({ success: true, user_id: targetUserId, nickname });
+  } catch (err) {
+    return handleRouteError(err, '修改虚拟牌友昵称失败');
+  }
+});
+
 // 9.3 普通成员主动退出房间（仅允许无有效流水且积分为 0 时退出）
 roomRoutes.post('/api/room/leave', async (c) => {
   try {

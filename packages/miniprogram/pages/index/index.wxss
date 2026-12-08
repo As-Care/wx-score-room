@@ -335,3 +335,57 @@
   height: 1rpx;
   opacity: 0;
 }
+
+/* 首页夜间护眼主题适配 */
+.theme-dark .announcement-banner {
+  background: rgba(226, 149, 120, 0.12);
+  border-color: rgba(226, 149, 120, 0.22);
+}
+
+.theme-dark .active-room-banner {
+  background: linear-gradient(135deg, rgba(16, 212, 160, 0.14) 0%, rgba(56, 189, 248, 0.1) 100%);
+  border-color: rgba(16, 212, 160, 0.28);
+}
+
+.theme-dark .active-room-title {
+  color: #e6f1ee;
+}
+
+.theme-dark .active-room-sub {
+  color: #9cb6af;
+}
+
+.theme-dark .setup-title,
+.theme-dark .action-title,
+.theme-dark .popup-title,
+.theme-dark .code-char {
+  color: #e6f1ee;
+}
+
+.theme-dark .nickname-input {
+  color: #e6f1ee;
+  border-bottom-color: rgba(255, 255, 255, 0.16);
+}
+
+.theme-dark .avatar-placeholder {
+  background: linear-gradient(135deg, #1b2f2a 0%, #24453d 100%);
+}
+
+.theme-dark .action-card {
+  border-color: rgba(255, 255, 255, 0.07);
+  box-shadow: 0 8rpx 28rpx rgba(0, 0, 0, 0.3);
+}
+
+.theme-dark .history-entry-btn {
+  background: rgba(56, 189, 248, 0.12);
+  border-color: rgba(56, 189, 248, 0.25);
+}
+
+.theme-dark .join-popup-content {
+  background-color: #182421;
+}
+
+.theme-dark .code-cell {
+  border-color: rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.04);
+}

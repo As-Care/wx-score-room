@@ -5,6 +5,7 @@ Page({
   data: {
     statusBarHeight: 20,
     navBarHeight: 44,
+    theme: 'light',
     userInfo: null,
     activeTab: 0, // 0: 历史对局, 1: 我的战友
     timeRange: 'all', // all | week | month | year
@@ -45,9 +46,12 @@ Page({
   _deletingRoom: false,
 
   onLoad: function () {
+    const theme = app.globalData.theme || 'light';
+    app.applySystemTheme(theme);
     this.setData({
       statusBarHeight: app.globalData.statusBarHeight,
       navBarHeight: app.globalData.navBarHeight,
+      theme,
       userInfo: app.globalData.userInfo
     });
 
@@ -56,13 +60,23 @@ Page({
   },
 
   onShow: function () {
-    this.setData({ userInfo: app.globalData.userInfo });
+    const theme = app.globalData.theme || 'light';
+    app.applySystemTheme(theme);
+    this.setData({
+      theme,
+      userInfo: app.globalData.userInfo
+    });
     // 从房间页结算返回战绩中心时自动静默刷新最新战绩
     if (this._hasLoadedOnce) {
       this._hasLoadedOnce = false;
       return;
     }
     this.loadProfileData(true, false);
+  },
+
+  onToggleTheme: function () {
+    const nextTheme = app.toggleTheme();
+    this.setData({ theme: nextTheme });
   },
 
   onPullDownRefresh: function () {

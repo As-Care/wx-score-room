@@ -6,18 +6,32 @@ function formatZeroPadding(d) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+function parseUtcTimestamp(utcString) {
+  if (!utcString) return null;
+  const raw = String(utcString).trim();
+  if (!raw) return null;
+  const isoStr = raw.includes('T') ? raw : raw.replace(' ', 'T') + 'Z';
+  const d = new Date(isoStr);
+  if (!isNaN(d.getTime())) return d.getTime();
+  const fallback = new Date(raw.replace(/-/g, '/'));
+  return isNaN(fallback.getTime()) ? null : fallback.getTime();
+}
+
+function formatDurationText(startMs, endMs) {
+  if (!startMs || !endMs) return '';
+  const diffMin = Math.max(0, Math.floor((endMs - startMs) / 60000));
+  if (diffMin < 1) return '不到1分钟';
+  if (diffMin < 60) return `${diffMin}分钟`;
+  const hours = Math.floor(diffMin / 60);
+  const mins = diffMin % 60;
+  return mins > 0 ? `${hours}小时${mins}分` : `${hours}小时`;
+}
+
 function formatLocalTime(utcString) {
   if (!utcString) return '';
-  const isoStr = String(utcString).includes('T')
-    ? String(utcString)
-    : String(utcString).replace(' ', 'T') + 'Z';
-  const d = new Date(isoStr);
-  if (isNaN(d.getTime())) {
-    const dFallback = new Date(utcString);
-    if (isNaN(dFallback.getTime())) return utcString;
-    return formatZeroPadding(dFallback);
-  }
-  return formatZeroPadding(d);
+  const ts = parseUtcTimestamp(utcString);
+  if (!ts) return utcString;
+  return formatZeroPadding(new Date(ts));
 }
 
 /**
@@ -38,6 +52,7 @@ function formatTransactionsList(transactions) {
     ...t,
     amount: sanitizeScore(t.amount),
     tea_deducted: sanitizeScore(t.tea_deducted),
+    raw_created_at: t.raw_created_at || t.created_at,
     created_at: formatLocalTime(t.created_at)
   }));
 
@@ -80,6 +95,8 @@ function parseRoomCodeFromScan(rawResult) {
 }
 
 module.exports = {
+  parseUtcTimestamp,
+  formatDurationText,
   formatLocalTime,
   sanitizeScore,
   formatTransactionsList,

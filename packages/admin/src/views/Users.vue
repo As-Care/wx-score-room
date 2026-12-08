@@ -132,7 +132,11 @@
           <template #columns>
             <a-table-column title="房间号" data-index="room_code">
               <template #cell="{ record }">
-                <span class="room-code-tag">{{ record.room_code }}</span>
+                <a-tooltip content="点击直达该房间对账详情抽屉" position="top">
+                  <span class="room-code-tag room-code-link" @click="goToRoomDetail(record)">
+                    {{ record.room_code }} ↗
+                  </span>
+                </a-tooltip>
               </template>
             </a-table-column>
             <a-table-column title="房主" data-index="owner_nickname">
@@ -168,9 +172,12 @@
 
 <script setup>
 import { onMounted, reactive, ref } from 'vue';
+import { useRouter } from 'vue-router';
 import { Message } from '@arco-design/web-vue';
 import { apiRequest } from '../utils/request';
 import { formatScore, formatTime } from '../utils/format';
+
+const router = useRouter();
 
 const list = ref([]);
 const total = ref(0);
@@ -208,6 +215,18 @@ const openHistory = async (record) => {
   } finally {
     historyLoading.value = false;
   }
+};
+
+const goToRoomDetail = (record) => {
+  if (!record || !record.room_id) return;
+  showHistoryModal.value = false;
+  router.push({
+    path: '/dashboard/rooms',
+    query: {
+      room_id: String(record.room_id),
+      room_code: record.room_code || ''
+    }
+  });
 };
 
 const handleSearch = () => {
@@ -433,5 +452,17 @@ body[arco-theme='dark'] .win-rate-text {
 body[arco-theme='dark'] .room-code-tag {
   color: #cbd5e0;
   background: rgba(203, 213, 224, 0.12);
+}
+
+.room-code-link {
+  cursor: pointer;
+  color: #0b9b77 !important;
+  background: rgba(11, 155, 119, 0.1) !important;
+  transition: all 0.2s ease;
+}
+
+.room-code-link:hover {
+  background: rgba(11, 155, 119, 0.18) !important;
+  text-decoration: underline;
 }
 </style>

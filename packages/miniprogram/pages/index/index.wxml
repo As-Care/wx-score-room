@@ -1,7 +1,11 @@
-<view class="page-container index-page">
+<view class="page-container index-page {{theme === 'dark' ? 'theme-dark' : ''}}">
   <!-- 自定义高端导航栏 -->
   <view class="custom-navbar" style="height: {{statusBarHeight + navBarHeight}}px; padding-top: {{statusBarHeight}}px;">
     <view class="navbar-title">🏠 打牌记账亲友房</view>
+    <view class="navbar-theme-btn" bindtap="onToggleTheme">
+      <text class="navbar-theme-icon">{{theme === 'dark' ? '☀️' : '🌙'}}</text>
+      <text class="navbar-theme-label">{{theme === 'dark' ? '日间' : '护眼'}}</text>
+    </view>
   </view>
 
   <!-- 页面主内容，防止被导航栏遮挡 -->

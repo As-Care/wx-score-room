@@ -642,3 +642,62 @@
   font-size: 24rpx;
   color: #809a96;
 }
+
+/* 战绩中心夜间护眼主题适配 */
+.theme-dark .user-badge-card {
+  background: linear-gradient(135deg, rgba(16, 212, 160, 0.1) 0%, rgba(56, 189, 248, 0.08) 100%);
+  border-color: rgba(16, 212, 160, 0.22);
+}
+
+.theme-dark .user-nickname,
+.theme-dark .room-code-tag,
+.theme-dark .friend-name,
+.theme-dark .score-zero,
+.theme-dark .fd-title,
+.theme-dark .fd-section-title,
+.theme-dark .fd-room-code {
+  color: #e6f1ee;
+}
+
+.theme-dark .card-divider {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.theme-dark .time-range-pill {
+  background: rgba(24, 36, 33, 0.9);
+  border-color: rgba(255, 255, 255, 0.08);
+  color: #9cb6af;
+}
+
+.theme-dark .tab-header {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+.theme-dark .tab-item.active {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.28);
+}
+
+.theme-dark .history-card {
+  border-color: rgba(255, 255, 255, 0.07);
+}
+
+.theme-dark .history-footer {
+  border-top-color: rgba(255, 255, 255, 0.07) !important;
+}
+
+.theme-dark .user-avatar-text,
+.theme-dark .friend-avatar-text {
+  background: linear-gradient(135deg, #1b2f2a 0%, #24453d 100%);
+}
+
+.theme-dark .fd-stat-card {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(16, 212, 160, 0.16);
+}
+
+.theme-dark .fd-room-item {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.07);
+}

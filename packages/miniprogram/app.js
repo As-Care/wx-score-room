@@ -6,6 +6,7 @@ App({
     token: '',
     userInfo: null,
     maintenanceMode: false,
+    theme: 'light', // 'light' | 'dark'
     // 状态栏和胶囊菜单信息，用于自定义导航栏的适配
     statusBarHeight: 20,
     navBarHeight: 44,
@@ -39,15 +40,88 @@ App({
       this.globalData.navBarHeight = 44;
     }
 
-    // 2. 从本地缓存中读取登录凭证和用户信息
+    // 2. 从本地缓存中读取登录凭证、用户信息与夜间主题设置
     const token = wx.getStorageSync('token');
     const userInfo = wx.getStorageSync('userInfo');
+    const savedTheme = wx.getStorageSync('theme');
     if (token) {
       this.globalData.token = token;
     }
     if (userInfo) {
       this.globalData.userInfo = userInfo;
     }
+    this.globalData.theme = savedTheme === 'dark' ? 'dark' : 'light';
+    this.applySystemTheme(this.globalData.theme);
+
+    // 3. 自动检测小程序新版本并提示重启更新
+    this.checkAppUpdate();
+  },
+
+  checkAppUpdate: function () {
+    if (typeof wx.getUpdateManager !== 'function') return;
+    try {
+      const updateManager = wx.getUpdateManager();
+      updateManager.onCheckForUpdate((res) => {
+        if (res && res.hasUpdate) {
+          console.log('[Update] 检测到小程序新版本，后台下载中');
+        }
+      });
+      updateManager.onUpdateReady(() => {
+        wx.showModal({
+          title: '发现新版本',
+          content: '新版本已准备就绪，重启小程序即可体验最新功能，是否立即更新？',
+          confirmText: '立即更新',
+          cancelText: '稍后再说',
+          success: (res) => {
+            if (res.confirm) {
+              updateManager.applyUpdate();
+            }
+          }
+        });
+      });
+      updateManager.onUpdateFailed(() => {
+        console.warn('[Update] 新版本下载失败，下次启动将自动重试');
+      });
+    } catch (e) {
+      console.warn('[Update] 版本检测初始化跳过:', e);
+    }
+  },
+
+  applySystemTheme: function (theme) {
+    const isDark = theme === 'dark';
+    const bgColor = isDark ? '#101917' : '#edf2f0';
+    try {
+      if (typeof wx.setNavigationBarColor === 'function') {
+        wx.setNavigationBarColor({
+          frontColor: isDark ? '#ffffff' : '#000000',
+          backgroundColor: bgColor,
+          animation: { duration: 200, timingFunc: 'easeIn' },
+          fail: () => {}
+        });
+      }
+      if (typeof wx.setBackgroundColor === 'function') {
+        wx.setBackgroundColor({
+          backgroundColor: bgColor,
+          backgroundColorTop: bgColor,
+          backgroundColorBottom: bgColor,
+          fail: () => {}
+        });
+      }
+      if (typeof wx.setBackgroundTextStyle === 'function') {
+        wx.setBackgroundTextStyle({
+          textStyle: isDark ? 'light' : 'dark',
+          fail: () => {}
+        });
+      }
+    } catch (e) {}
+  },
+
+  toggleTheme: function () {
+    const nextTheme = this.globalData.theme === 'dark' ? 'light' : 'dark';
+    this.globalData.theme = nextTheme;
+    wx.setStorageSync('theme', nextTheme);
+    this.applySystemTheme(nextTheme);
+    return nextTheme;
   },
 
   clearSession: function () {

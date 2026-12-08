@@ -198,3 +198,104 @@ view, text, scroll-view, input, button {
 .van-cell__title {
   color: #596c68 !important;
 }
+
+/* 顶部导航栏主题切换按钮 */
+.navbar-theme-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 54rpx;
+  padding: 0 18rpx;
+  border-radius: 999rpx;
+  background: rgba(11, 155, 119, 0.1);
+  border: 1px solid rgba(11, 155, 119, 0.2);
+  margin-left: 16rpx;
+  gap: 6rpx;
+  flex-shrink: 0;
+}
+
+.navbar-theme-icon {
+  font-size: 24rpx;
+  line-height: 1;
+}
+
+.navbar-theme-label {
+  font-size: 21rpx;
+  font-weight: 600;
+  color: #0b9b77;
+}
+
+/* =========================================================
+   夜间护眼模式（深色翡翠护眼主题）
+   ========================================================= */
+.theme-dark {
+  --theme-color-blue: #38bdf8;
+  --theme-color-green: #10d4a0;
+  --bg-dark-depth: #101917;
+  --bg-dark-card: rgba(24, 36, 33, 0.94);
+  --border-glow: rgba(16, 212, 160, 0.14);
+  --text-primary: #e6f1ee;
+  --text-secondary: #8ea9a2;
+  color: #e6f1ee;
+}
+
+.theme-dark.page-container {
+  background: radial-gradient(circle at 12% 18%, rgba(16, 212, 160, 0.08) 0%, transparent 42%),
+              radial-gradient(circle at 88% 82%, rgba(56, 189, 248, 0.08) 0%, transparent 42%),
+              #101917;
+}
+
+.theme-dark .custom-navbar {
+  background: rgba(16, 25, 23, 0.9);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.theme-dark .navbar-title {
+  color: #e6f1ee;
+  text-shadow: none;
+}
+
+.theme-dark .navbar-back {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.theme-dark .navbar-theme-btn {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+.theme-dark .navbar-theme-label {
+  color: #e6f1ee;
+}
+
+.theme-dark .glass-card {
+  background: rgba(24, 36, 33, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  box-shadow: 0 10rpx 36rpx rgba(0, 0, 0, 0.35),
+              0 0 10rpx rgba(16, 212, 160, 0.06);
+}
+
+.theme-dark .btn-outline {
+  color: #d7e7e2 !important;
+  border-color: rgba(255, 255, 255, 0.18) !important;
+}
+
+.theme-dark .van-popup {
+  background-color: #182421 !important;
+  color: #e6f1ee !important;
+  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+}
+
+.theme-dark .van-cell {
+  background-color: rgba(255, 255, 255, 0.05) !important;
+  color: #e6f1ee !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06) !important;
+}
+
+.theme-dark .van-field__input {
+  color: #ffffff !important;
+}
+
+.theme-dark .van-cell__title {
+  color: #9cb6af !important;
+}

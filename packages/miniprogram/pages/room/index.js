@@ -1,6 +1,11 @@
 const app = getApp();
 import * as echarts from '../../components/ec-canvas/echarts';
-const { sanitizeScore, formatTransactionsList } = require('../../utils/format');
+const {
+  sanitizeScore,
+  formatTransactionsList,
+  parseUtcTimestamp,
+  formatDurationText
+} = require('../../utils/format');
 const { calculateSettleSchemes } = require('../../utils/settle');
 const { uploadAvatarFile } = require('../../utils/upload');
 
@@ -11,6 +16,7 @@ Page({
   data: {
     statusBarHeight: 20,
     navBarHeight: 44,
+    theme: 'light',
     roomId: 0,
     roomCode: '',
     isOwner: false,
@@ -26,12 +32,26 @@ Page({
     showScoreModal: false,
     showSettleReport: false,
     showAddGuestModal: false,
+    showRenameGuestModal: false,
     showMemberModal: false,
 
     // 虚拟牌友与成员管理
     inputGuestNickname: '',
+    renameGuestTarget: null,
+    inputRenameGuestNickname: '',
     guestPlayers: [],
     myCanLeave: false,
+
+    // 对局时长与手数统计
+    validTxCount: 0,
+    matchDurationText: '',
+
+    // 账单筛选（总账单 / 个人账单 / 按指定玩家筛选）
+    activeBillTab: 'total',
+    filterPlayerId: 0,
+    filterPlayerSummary: null,
+    perspectiveUserId: 0,
+    displayTransactions: [],
 
     // 茶水参数设置输入
     inputTotalTea: '',
@@ -60,7 +80,6 @@ Page({
     mvpPlayer: null,
     myUserId: 0,
     isRefreshing: false,
-    activeBillTab: 'total',
     personalTransactions: [],
     hasViewedSettle: false,
 
@@ -87,15 +106,19 @@ Page({
   heartbeatTimer: null,
   reconnectTimer: null,
   dormancyTimer: null,
+  durationTimer: null,
   isDormant: false,
   isPageVisible: false,
   _submitting: false,
   _kickedHandled: false,
 
   onLoad: function (options) {
+    const theme = app.globalData.theme || 'light';
+    app.applySystemTheme(theme);
     this.setData({
       statusBarHeight: app.globalData.statusBarHeight,
       navBarHeight: app.globalData.navBarHeight,
+      theme,
       roomId: parseInt(options.room_id, 10) || 0,
       roomCode: options.room_code || '',
       isOwner: options.is_owner === 'true',
@@ -106,8 +129,14 @@ Page({
   },
 
   onShow: function () {
+    const theme = app.globalData.theme || 'light';
+    if (this.data.theme !== theme) {
+      this.setData({ theme });
+    }
+    app.applySystemTheme(theme);
     this.isPageVisible = true;
     this.pollRoomData();
+    this.startDurationTimer();
     if (this.data.roomStatus !== 1) {
       this.isDormant = false;
       this.connectWebSocket();
@@ -116,14 +145,141 @@ Page({
 
   onHide: function () {
     this.isPageVisible = false;
+    this.stopDurationTimer();
     this.clearDormancyTimer();
     this.closeWebSocket();
   },
 
   onUnload: function () {
     this.isPageVisible = false;
+    this.stopDurationTimer();
     this.clearDormancyTimer();
     this.closeWebSocket();
+  },
+
+  onToggleTheme: function () {
+    const nextTheme = app.toggleTheme();
+    this.setData({ theme: nextTheme }, () => {
+      this.drawTrendChart();
+    });
+  },
+
+  startDurationTimer: function () {
+    this.stopDurationTimer();
+    this.durationTimer = setInterval(() => {
+      if (this.data.roomInfo && this.data.roomInfo.created_at && this.data.roomStatus !== 1) {
+        const stats = this._computeDurationStats(this.data.roomInfo, this.data.transactions);
+        this.setData({ matchDurationText: stats.matchDurationText });
+      }
+    }, 60000);
+  },
+
+  stopDurationTimer: function () {
+    if (this.durationTimer) {
+      clearInterval(this.durationTimer);
+      this.durationTimer = null;
+    }
+  },
+
+  _computeDurationStats: function (room, transactions) {
+    const validTxs = (transactions || []).filter((t) => t.is_undone !== 1);
+    const validTxCount = validTxs.length;
+    const startMs = parseUtcTimestamp(room && room.created_at);
+    if (!startMs) {
+      return { validTxCount, matchDurationText: '' };
+    }
+    let endMs = Date.now();
+    if (room.status === 1) {
+      if (validTxs.length > 0) {
+        const latestTxMs = parseUtcTimestamp(validTxs[0].raw_created_at || validTxs[0].created_at);
+        endMs = latestTxMs && latestTxMs >= startMs ? latestTxMs : startMs;
+      } else {
+        endMs = startMs;
+      }
+    }
+    return {
+      validTxCount,
+      matchDurationText: formatDurationText(startMs, endMs)
+    };
+  },
+
+  _computeBillViewState: function (activeTab, filterPlayerId, players, transactions, myId) {
+    const allTxs = transactions || [];
+    const personalTxs = allTxs.filter((t) => t.from_user_id === myId || t.to_user_id === myId);
+
+    let resolvedFilterId = filterPlayerId;
+    if (activeTab === 'player') {
+      const exists = (players || []).some((p) => p.user_id === resolvedFilterId);
+      if (!exists) {
+        const firstOther = (players || []).find((p) => p.user_id !== myId);
+        resolvedFilterId = firstOther ? firstOther.user_id : (players && players[0] ? players[0].user_id : 0);
+      }
+    }
+
+    let displayTransactions = allTxs;
+    let perspectiveUserId = myId;
+    let filterPlayerSummary = null;
+
+    if (activeTab === 'personal') {
+      displayTransactions = personalTxs;
+      perspectiveUserId = myId;
+    } else if (activeTab === 'player' && resolvedFilterId) {
+      displayTransactions = allTxs.filter(
+        (t) => t.from_user_id === resolvedFilterId || t.to_user_id === resolvedFilterId
+      );
+      perspectiveUserId = resolvedFilterId;
+      const targetPlayer = (players || []).find((p) => p.user_id === resolvedFilterId);
+      let validCount = 0;
+      let income = 0;
+      let expense = 0;
+      displayTransactions.forEach((t) => {
+        if (t.is_undone === 1) return;
+        validCount++;
+        if (t.from_user_id === resolvedFilterId) {
+          expense = sanitizeScore(expense + t.amount);
+        }
+        if (t.to_user_id === resolvedFilterId) {
+          income = sanitizeScore(income + sanitizeScore(t.amount - (t.tea_deducted || 0)));
+        }
+      });
+      filterPlayerSummary = {
+        nickname: targetPlayer ? targetPlayer.nickname : '未知玩家',
+        count: validCount,
+        income,
+        expense,
+        net: sanitizeScore(income - expense)
+      };
+    }
+
+    return {
+      personalTransactions: personalTxs,
+      filterPlayerId: resolvedFilterId,
+      filterPlayerSummary,
+      perspectiveUserId,
+      displayTransactions
+    };
+  },
+
+  handleRoomAccessLost: function (err) {
+    const msg = (err && err.message) || '';
+    if (msg.includes('不是该房间成员') || msg.includes('房间不存在') || msg.includes('过期释放')) {
+      if (!this._kickedHandled) {
+        this._kickedHandled = true;
+        this.stopDurationTimer();
+        this.clearDormancyTimer();
+        this.closeWebSocket();
+        wx.showModal({
+          title: '提示',
+          content: msg.includes('不是该房间成员') ? '您已不在该房间内（可能已被房主移出）' : '该房间已不存在或已被释放',
+          showCancel: false,
+          success: () => {
+            wx.reLaunch({ url: '/pages/index/index' });
+          }
+        });
+      }
+      return true;
+    }
+    return false;
   },
 
   onPullDownRefresh: function () {
@@ -220,8 +376,13 @@ Page({
     );
 
     const formattedTransactions = formatTransactionsList(payload.transactions || []);
-    const personalTxs = formattedTransactions.filter(
-      (t) => t.from_user_id === myId || t.to_user_id === myId
+    const durationStats = this._computeDurationStats(formattedRoom, formattedTransactions);
+    const billState = this._computeBillViewState(
+      this.data.activeBillTab,
+      this.data.filterPlayerId,
+      formattedPlayers,
+      formattedTransactions,
+      myId
     );
 
     const nextData = {
@@ -231,7 +392,9 @@ Page({
       guestPlayers,
       myCanLeave,
       transactions: formattedTransactions,
-      personalTransactions: personalTxs,
+      ...billState,
+      validTxCount: durationStats.validTxCount,
+      matchDurationText: durationStats.matchDurationText,
       localVersion: room.version,
       teaProgress: progress,
       inputTotalTea: formattedRoom.total_tea_money || '',
@@ -441,7 +604,8 @@ Page({
 
     app.request({
       url: `/api/room/poll?room_id=${this.data.roomId}&local_version=${this.data.localVersion}`,
-      method: 'GET'
+      method: 'GET',
+      silent: true
     }).then((res) => {
       if (res.has_update) {
         this.applyRoomData(res);
@@ -461,6 +625,7 @@ Page({
     }).catch((err) => {
       console.error('房间数据同步失败', err);
       this.setData({ isLoadingData: false });
+      this.handleRoomAccessLost(err);
     });
   },
 
@@ -479,7 +644,8 @@ Page({
 
     app.request({
       url: `/api/room/poll?room_id=${this.data.roomId}&local_version=-1`,
-      method: 'GET'
+      method: 'GET',
+      silent: true
     }).then((res) => {
       if (res.room) {
         this.applyRoomData(res, { isRefreshing: false });
@@ -490,6 +656,9 @@ Page({
     }).catch((err) => {
       this.setData({ isRefreshing: false, isLoadingData: false });
       console.error('手动刷新分数失败', err);
+      if (!this.handleRoomAccessLost(err)) {
+        wx.showToast({ title: (err && err.message) || '刷新失败', icon: 'none' });
+      }
     }).finally(() => {
       if (isPullDown) {
         wx.stopPullDownRefresh();
@@ -523,7 +692,34 @@ Page({
   },
 
   switchBillTab: function (e) {
-    this.setData({ activeBillTab: e.currentTarget.dataset.tab });
+    const tab = e.currentTarget.dataset.tab;
+    const billState = this._computeBillViewState(
+      tab,
+      this.data.filterPlayerId,
+      this.data.players,
+      this.data.transactions,
+      this.data.myUserId
+    );
+    this.setData({
+      activeBillTab: tab,
+      ...billState
+    });
+  },
+
+  onSelectFilterPlayer: function (e) {
+    const playerId = parseInt(e.currentTarget.dataset.id, 10);
+    if (!playerId) return;
+    const billState = this._computeBillViewState(
+      'player',
+      playerId,
+      this.data.players,
+      this.data.transactions,
+      this.data.myUserId
+    );
+    this.setData({
+      activeBillTab: 'player',
+      ...billState
+    });
   },
 
   onCloseSettleReport: function () {
@@ -829,6 +1025,66 @@ Page({
     if (!guest || !this.data.isOwner || this.data.roomInfo.status === 1) return;
     this.setData({ showMemberModal: false });
     this._openScoreModalForPlayer(guest, 'guest_pay_out');
+  },
+
+  onOpenRenameGuest: function (e) {
+    const guest = e.currentTarget.dataset.user;
+    if (!guest || !this.data.isOwner || this.data.roomInfo.status === 1 || guest.is_guest !== 1) return;
+    this.setData({
+      showMemberModal: false,
+      showRenameGuestModal: true,
+      renameGuestTarget: guest,
+      inputRenameGuestNickname: guest.nickname || '',
+      keyboardHeight: 0
+    });
+  },
+
+  onCloseRenameGuestPopup: function () {
+    this.setData({
+      showRenameGuestModal: false,
+      renameGuestTarget: null,
+      keyboardHeight: 0
+    });
+  },
+
+  onRenameGuestInput: function (e) {
+    this.setData({ inputRenameGuestNickname: e.detail || '' });
+  },
+
+  submitRenameGuest: function () {
+    if (this._submitting || !this.data.renameGuestTarget) return;
+    const nickname = String(this.data.inputRenameGuestNickname || '').trim();
+    if (!nickname) {
+      wx.showToast({ title: '请输入虚拟牌友昵称', icon: 'none' });
+      return;
+    }
+    if (nickname.length > 16) {
+      wx.showToast({ title: '昵称最多 16 个字', icon: 'none' });
+      return;
+    }
+
+    this._submitting = true;
+    app.request({
+      url: '/api/room/guest/rename',
+      method: 'POST',
+      data: {
+        room_id: this.data.roomId,
+        target_user_id: this.data.renameGuestTarget.user_id,
+        nickname
+      },
+      loading: true,
+      loadingTitle: '修改中...'
+    }).then(() => {
+      this.setData({
+        showRenameGuestModal: false,
+        renameGuestTarget: null,
+        inputRenameGuestNickname: '',
+        keyboardHeight: 0
+      });
+      wx.showToast({ title: '昵称已更新', icon: 'success', duration: 900 });
+    }).catch(() => {}).finally(() => {
+      this._submitting = false;
+    });
   },
 
   onKickMember: function (e) {
@@ -1439,6 +1695,10 @@ Page({
       }
     }));
 
+    const isDark = this.data.theme === 'dark';
+    const axisTextColor = isDark ? '#8ea9a2' : '#809a96';
+    const splitLineColor = isDark ? 'rgba(255, 255, 255, 0.08)' : '#eef3f1';
+
     return {
       color: lineColors,
       tooltip: {
@@ -1446,14 +1706,14 @@ Page({
         axisPointer: {
           type: 'line',
           lineStyle: {
-            color: '#b2c4c1',
+            color: isDark ? '#4a6b63' : '#b2c4c1',
             width: 1,
             type: 'dashed'
           }
         },
-        backgroundColor: 'rgba(255, 255, 255, 0.95)',
+        backgroundColor: isDark ? 'rgba(24, 36, 33, 0.96)' : 'rgba(255, 255, 255, 0.95)',
         textStyle: {
-          color: '#596c68',
+          color: isDark ? '#e6f1ee' : '#596c68',
           fontSize: 11
         },
         borderWidth: 0,
@@ -1466,7 +1726,7 @@ Page({
         itemWidth: 12,
         itemHeight: 8,
         textStyle: {
-          color: '#809a96',
+          color: axisTextColor,
           fontSize: 10,
           fontFamily: 'sans-serif'
         }
@@ -1483,10 +1743,10 @@ Page({
         boundaryGap: false,
         data: rounds,
         axisLine: {
-          lineStyle: { color: '#eef3f1' }
+          lineStyle: { color: splitLineColor }
         },
         axisLabel: {
-          color: '#809a96',
+          color: axisTextColor,
           fontSize: 10
         }
       },
@@ -1495,10 +1755,10 @@ Page({
         axisLine: { show: false },
         axisTick: { show: false },
         splitLine: {
-          lineStyle: { color: '#eef3f1' }
+          lineStyle: { color: splitLineColor }
         },
         axisLabel: {
-          color: '#809a96',
+          color: axisTextColor,
           fontSize: 10
         }
       },
@@ -1524,6 +1784,9 @@ Page({
   // 一键复制文本格式对账单，方便直接粘贴发微信群
   copySettleBillText: function () {
     const lines = [`📊 房间 [${this.data.roomCode}] 结算对账单`];
+    if (this.data.matchDurationText || this.data.validTxCount > 0) {
+      lines.push(`⏱ 耗时：${this.data.matchDurationText || '不到1分钟'} · 有效记分：${this.data.validTxCount} 笔`);
+    }
     if (this.data.mvpPlayer) {
       lines.push(`🏆 大赢家：${this.data.mvpPlayer.nickname} (+${this.data.mvpPlayer.score} 分)`);
     }

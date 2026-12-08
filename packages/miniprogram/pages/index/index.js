@@ -6,6 +6,7 @@ Page({
   data: {
     statusBarHeight: 20,
     navBarHeight: 44,
+    theme: 'light',
     avatarUrl: '',
     nickname: '',
     activeRoom: null,
@@ -24,9 +25,12 @@ Page({
   _isFirstShow: true,
 
   onLoad: function (options) {
+    const theme = app.globalData.theme || 'light';
+    app.applySystemTheme(theme);
     this.setData({
       statusBarHeight: app.globalData.statusBarHeight,
-      navBarHeight: app.globalData.navBarHeight
+      navBarHeight: app.globalData.navBarHeight,
+      theme
     });
 
     this.initUserSession().then(() => {
@@ -35,6 +39,11 @@ Page({
   },
 
   onShow: function () {
+    const theme = app.globalData.theme || 'light';
+    if (this.data.theme !== theme) {
+      this.setData({ theme });
+    }
+    app.applySystemTheme(theme);
     this.fetchSystemConfig();
     if (this._isFirstShow) {
       this._isFirstShow = false;
@@ -43,6 +52,11 @@ Page({
     if (app.globalData.token) {
       this.refreshActiveRoom();
     }
+  },
+
+  onToggleTheme: function () {
+    const nextTheme = app.toggleTheme();
+    this.setData({ theme: nextTheme });
   },
 
   // 首页下拉刷新：实时同步进行中房间横幅与系统公告
