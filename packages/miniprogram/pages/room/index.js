@@ -35,6 +35,7 @@ Page({
   data: {
     statusBarHeight: 20,
     navBarHeight: 44,
+    navRightInset: 106,
     theme: 'light',
     roomId: 0,
     roomCode: '',
@@ -137,8 +138,6 @@ Page({
     const theme = app.globalData.theme || 'light';
     app.applySystemTheme(theme);
     this.setData({
-      statusBarHeight: app.globalData.statusBarHeight,
-      navBarHeight: app.globalData.navBarHeight,
       theme,
       roomId: parseInt(options.room_id, 10) || 0,
       roomCode: options.room_code || '',
@@ -149,11 +148,13 @@ Page({
     });
   },
 
+  onResize: function () {
+    this.setData(app.getNavigationLayout());
+  },
+
   onShow: function () {
     const theme = app.globalData.theme || 'light';
-    if (this.data.theme !== theme) {
-      this.setData({ theme });
-    }
+    this.setData({ ...app.getNavigationLayout(), theme });
     app.applySystemTheme(theme);
     this.isPageVisible = true;
     this._refreshPendingScore();
@@ -1028,7 +1029,7 @@ Page({
     });
   },
 
-  // ===== 虚拟/游客牌友与房内成员管理 =====
+  // ===== 虚拟牌友与房内成员管理 =====
   showAddGuestPopup: function () {
     if (!this.data.isOwner || this.data.roomInfo.status === 1) return;
     this.setData({

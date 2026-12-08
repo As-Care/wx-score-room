@@ -1,0 +1,8 @@
+<button class="daynight-button" size="mini" catchtap="onToggleTheme" hover-class="none"
+  aria-label="{{theme === 'dark' ? '当前为护眼模式，切换到日间模式' : '当前为日间模式，切换到护眼模式'}}">
+  <view class="daynight-sky" aria-hidden="true">
+    <view class="daynight-stars"></view>
+    <view class="daynight-disc"></view>
+    <view class="daynight-cloud"></view>
+  </view>
+</button>

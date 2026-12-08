@@ -6,41 +6,34 @@ App({
     token: '',
     userInfo: null,
     maintenanceMode: false,
-    theme: 'light', // 'light' | 'dark'
-    // 状态栏和胶囊菜单信息，用于自定义导航栏的适配
-    statusBarHeight: 20,
-    navBarHeight: 44,
-    menuButtonRect: null
+    theme: 'light' // 'light' | 'dark'
   },
 
   _isHandlingAuthError: false,
 
-  onLaunch: function () {
-    // 1. 兼容新版微信基础库 API (wx.getWindowInfo)，消除 getSystemInfoSync 废弃警告
-    let statusBarHeight = 20;
+  getNavigationLayout: function () {
+    const layout = { statusBarHeight: 20, navBarHeight: 44, navRightInset: 106 };
     try {
-      if (typeof wx.getWindowInfo === 'function') {
-        const winInfo = wx.getWindowInfo();
-        statusBarHeight = winInfo.statusBarHeight || 20;
-      } else {
-        const systemInfo = wx.getSystemInfoSync();
-        statusBarHeight = systemInfo.statusBarHeight || 20;
+      const info = typeof wx.getWindowInfo === 'function' ? wx.getWindowInfo() : wx.getSystemInfoSync();
+      if (Number.isFinite(info.statusBarHeight) && info.statusBarHeight >= 0) {
+        layout.statusBarHeight = info.statusBarHeight;
       }
-    } catch (e) {
-      statusBarHeight = 20;
+      const menu = wx.getMenuButtonBoundingClientRect();
+      if (menu && menu.height > 0 && menu.top >= layout.statusBarHeight) {
+        layout.navBarHeight = menu.height + 2 * (menu.top - layout.statusBarHeight);
+        if (menu.left > 0 && menu.left < info.windowWidth) {
+          // 给系统胶囊留出完整宽度，主题开关与胶囊之间留 6px。
+          layout.navRightInset = info.windowWidth - menu.left + 6;
+        }
+      }
+    } catch {
+      // 部分客户端启动时尚未提供胶囊尺寸，先使用预留空间。
     }
-    this.globalData.statusBarHeight = statusBarHeight;
+    return layout;
+  },
 
-    // 获取微信胶囊按钮的尺寸和位置
-    if (wx.getMenuButtonBoundingClientRect) {
-      const menuButton = wx.getMenuButtonBoundingClientRect();
-      this.globalData.menuButtonRect = menuButton;
-      this.globalData.navBarHeight = (menuButton.top - statusBarHeight) * 2 + menuButton.height;
-    } else {
-      this.globalData.navBarHeight = 44;
-    }
-
-    // 2. 从本地缓存中读取登录凭证、用户信息与夜间主题设置
+  onLaunch: function () {
+    // 从本地缓存中读取登录凭证、用户信息与夜间主题设置
     const token = wx.getStorageSync('token');
     const userInfo = wx.getStorageSync('userInfo');
     const savedTheme = wx.getStorageSync('theme');
@@ -53,7 +46,7 @@ App({
     this.globalData.theme = savedTheme === 'dark' ? 'dark' : 'light';
     this.applySystemTheme(this.globalData.theme);
 
-    // 3. 自动检测小程序新版本并提示重启更新
+    // 自动检测小程序新版本并提示重启更新
     this.checkAppUpdate();
   },
 

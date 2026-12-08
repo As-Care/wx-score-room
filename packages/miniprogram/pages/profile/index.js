@@ -5,6 +5,7 @@ Page({
   data: {
     statusBarHeight: 20,
     navBarHeight: 44,
+    navRightInset: 106,
     theme: 'light',
     userInfo: null,
     activeTab: 0, // 0: 历史对局, 1: 我的战友
@@ -49,8 +50,6 @@ Page({
     const theme = app.globalData.theme || 'light';
     app.applySystemTheme(theme);
     this.setData({
-      statusBarHeight: app.globalData.statusBarHeight,
-      navBarHeight: app.globalData.navBarHeight,
       theme,
       userInfo: app.globalData.userInfo
     });
@@ -59,10 +58,15 @@ Page({
     this.loadProfileData(true, false);
   },
 
+  onResize: function () {
+    this.setData(app.getNavigationLayout());
+  },
+
   onShow: function () {
     const theme = app.globalData.theme || 'light';
     app.applySystemTheme(theme);
     this.setData({
+      ...app.getNavigationLayout(),
       theme,
       userInfo: app.globalData.userInfo
     });

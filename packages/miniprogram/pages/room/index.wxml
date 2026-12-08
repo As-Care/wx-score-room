@@ -13,14 +13,12 @@
 </wxs>
 <view class="page-container room-page {{roomStatus === 1 ? 'room-page-scrollable' : ''}} {{theme === 'dark' ? 'theme-dark' : ''}}" bindtap="onPageTouch">
   <!-- 自定义高端导航栏 -->
-  <view class="custom-navbar" style="height: {{statusBarHeight + navBarHeight}}px; padding-top: {{statusBarHeight}}px;">
+  <view class="custom-navbar" style="height: {{statusBarHeight + navBarHeight}}px; padding-top: {{statusBarHeight}}px; padding-right: {{navRightInset}}px;">
     <view class="navbar-back flex-center" bindtap="goBack">
       <van-icon name="arrow-left" color="{{theme === 'dark' ? '#e6f1ee' : '#1e2a27'}}" size="18px" />
     </view>
     <view class="navbar-title">🏠 房间: {{roomCode}}</view>
-    <view class="navbar-theme-btn" catchtap="onToggleTheme">
-      <text class="navbar-theme-icon">{{theme === 'dark' ? '☀️' : '🌙'}}</text>
-    </view>
+    <include src="../../templates/daynight-switch.wxml" />
   </view>
 
   <view class="content-wrapper" style="padding-top: {{statusBarHeight + navBarHeight + 10}}px;">
@@ -136,14 +134,14 @@
             bindtap="onPlayerTap" 
             data-user="{{item}}"
           >
-            <!-- 在线状态指示小圆点 (仅在对局未结束、不是本人且不是虚拟游客时展示) -->
+            <!-- 在线状态指示小圆点 (仅在对局未结束、不是本人且不是虚拟牌友时展示) -->
             <view class="status-dot {{helper.isOnline(onlineUserIds, item.user_id) ? 'online' : 'offline'}}" wx:if="{{roomInfo.status !== 1 && item.user_id !== myUserId && item.is_guest !== 1}}"></view>
 
-            <!-- 头像区域（包含“👑 我” / “我” / “👑 房主” / “游客”标识） -->
+            <!-- 头像区域（包含“👑 我” / “我” / “👑 房主” / “虚拟牌友”标识） -->
             <view class="player-avatar-container">
               <view class="me-badge" wx:if="{{item.user_id === myUserId}}">{{item.user_id === roomInfo.owner_id ? '👑 我' : '我'}}</view>
               <view class="owner-badge" wx:elif="{{item.user_id === roomInfo.owner_id}}">👑 房主</view>
-              <view class="guest-badge" wx:elif="{{item.is_guest === 1}}">游客</view>
+              <view class="guest-badge" wx:elif="{{item.is_guest === 1}}">虚拟牌友</view>
               <view class="player-avatar-box flex-center {{ item.is_guest === 1 ? 'avatar-guest' : ((roomInfo.status !== 1 && item.user_id !== myUserId) ? (helper.isOnline(onlineUserIds, item.user_id) ? 'avatar-online' : 'avatar-offline') : '') }}">
                 <image class="player-avatar" src="{{item.avatar_url}}" mode="aspectFill" wx:if="{{item.avatar_url}}"></image>
                 <view class="player-avatar-text flex-center {{item.is_guest === 1 ? 'guest-avatar-text' : ''}}" wx:else>
@@ -488,7 +486,7 @@
     </view>
   </van-popup>
 
-  <!-- 弹窗 5：房主添加虚拟/游客牌友弹窗 -->
+  <!-- 弹窗 5：房主添加虚拟牌友弹窗 -->
   <van-popup
     show="{{ showAddGuestModal }}"
     round
@@ -548,7 +546,7 @@
                 <text class="member-name ellipsis">{{item.nickname}}</text>
                 <text class="member-tag tag-owner" wx:if="{{item.user_id === roomInfo.owner_id}}">房主</text>
                 <text class="member-tag tag-me" wx:if="{{item.user_id === myUserId}}">我</text>
-                <text class="member-tag tag-guest" wx:if="{{item.is_guest === 1}}">游客</text>
+                <text class="member-tag tag-guest" wx:if="{{item.is_guest === 1}}">虚拟牌友</text>
               </view>
               <text class="member-score-sub">当前积分：{{item.score > 0 ? '+' + item.score : item.score}} 分</text>
             </view>
@@ -600,7 +598,7 @@
   >
     <view class="guest-popup-content flex-column" style="padding: 40rpx;">
       <text class="popup-title" style="margin-bottom: 10rpx;">✏️ 修改虚拟牌友昵称</text>
-      <text class="guest-popup-desc">修改后将实时同步给房间内所有玩家，历史流水名称也会随之更新。</text>
+      <text class="guest-popup-desc guest-rename-desc">新昵称会实时同步给全房玩家，历史流水也会更新。</text>
 
       <van-field
         label="新昵称"

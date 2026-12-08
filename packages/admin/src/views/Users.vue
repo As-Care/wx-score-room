@@ -95,12 +95,27 @@
               <span class="time-text">{{ formatTime(record.created_at) }}</span>
             </template>
           </a-table-column>
-          <a-table-column title="操作" :width="120">
+          <a-table-column title="操作" :width="210">
             <template #cell="{ record }">
-              <a-button type="text" size="small" @click="openHistory(record)">
-                <template #icon><IconHistory /></template>
-                对账明细
-              </a-button>
+              <a-space :size="4">
+                <a-button type="text" size="small" @click="openHistory(record)">
+                  <template #icon><IconHistory /></template>
+                  对账明细
+                </a-button>
+                <a-popconfirm
+                  :content="`确认清空「${record.nickname}」（ID ${record.id}）的全部对局记录和积分？此操作无法恢复。`"
+                  position="tr"
+                  type="warning"
+                  ok-text="确认清空"
+                  :ok-button-props="{ status: 'danger' }"
+                  @ok="clearGameHistory(record)"
+                >
+                  <a-button type="text" status="danger" size="small" :loading="record.clearing">
+                    <template #icon><icon-delete /></template>
+                    清空对局
+                  </a-button>
+                </a-popconfirm>
+              </a-space>
             </template>
           </a-table-column>
         </template>
@@ -272,6 +287,27 @@ const handleStatusConfirm = async (record) => {
     Message.error(err.message || '修改状态失败');
   } finally {
     record.statusLoading = false;
+  }
+};
+
+const clearGameHistory = async (record) => {
+  if (record.clearing) return;
+  record.clearing = true;
+  try {
+    const { cleared_records } = await apiRequest('/api/admin/user/game-history', {
+      method: 'DELETE',
+      params: { userId: record.id }
+    });
+    if (cleared_records) {
+      Message.success(`已清空「${record.nickname}」的对局记录和积分`);
+    } else {
+      Message.info(`「${record.nickname}」的对局记录已经为空`);
+    }
+    await fetchUsers();
+  } catch (err) {
+    Message.error(err.message || '清空用户对局失败');
+  } finally {
+    record.clearing = false;
   }
 };
 

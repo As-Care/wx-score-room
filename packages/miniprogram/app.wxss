@@ -1,6 +1,10 @@
+@import "./styles/daynight.wxss";
+@import "./styles/vant-icons.wxss";
+
 /** 全局样式表 - 微信计分房 **/
 
 page {
+  --van-icon-font-family: "wx-score-vant-icons";
   background-color: #edf2f0;
   color: #1e2a27;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
@@ -67,6 +71,11 @@ view, text, scroll-view, input, button {
 }
 
 .navbar-title {
+  min-width: 0;
+  margin-right: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: #1e2a27;
   font-size: 34rpx;
   font-weight: 600;
@@ -75,6 +84,7 @@ view, text, scroll-view, input, button {
 }
 
 .navbar-back {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -199,30 +209,22 @@ view, text, scroll-view, input, button {
   color: #596c68 !important;
 }
 
-/* 顶部导航栏主题切换按钮 */
-.navbar-theme-btn {
-  display: inline-flex;
+/* 昼夜开关的触控区覆盖导航栏内容高度。 */
+.custom-navbar .daynight-button {
+  display: flex;
   align-items: center;
   justify-content: center;
-  height: 54rpx;
-  padding: 0 18rpx;
-  border-radius: 999rpx;
-  background: rgba(11, 155, 119, 0.1);
-  border: 1px solid rgba(11, 155, 119, 0.2);
-  margin-left: 16rpx;
-  gap: 6rpx;
-  flex-shrink: 0;
+  flex: none;
+  width: 50px;
+  height: 100%;
+  margin: 0 0 0 auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
 }
 
-.navbar-theme-icon {
-  font-size: 24rpx;
-  line-height: 1;
-}
-
-.navbar-theme-label {
-  font-size: 21rpx;
-  font-weight: 600;
-  color: #0b9b77;
+.daynight-button::after {
+  border: 0;
 }
 
 /* =========================================================
@@ -257,15 +259,6 @@ view, text, scroll-view, input, button {
 
 .theme-dark .navbar-back {
   background: rgba(255, 255, 255, 0.1);
-}
-
-.theme-dark .navbar-theme-btn {
-  background: rgba(255, 255, 255, 0.09);
-  border-color: rgba(255, 255, 255, 0.16);
-}
-
-.theme-dark .navbar-theme-label {
-  color: #e6f1ee;
 }
 
 .theme-dark .glass-card {

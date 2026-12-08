@@ -1303,7 +1303,7 @@
   font-weight: 600;
 }
 
-/* 虚拟游客标识与头像样式 */
+/* 虚拟牌友标识与头像样式 */
 .guest-badge {
   position: absolute;
   top: -12rpx;
@@ -1414,6 +1414,10 @@
   text-align: center;
 }
 
+.guest-rename-desc {
+  white-space: nowrap;
+}
+
 /* 成员管理弹窗 */
 .member-popup-sub {
   font-size: 23rpx;
@@ -1474,6 +1478,7 @@
 }
 
 .tag-guest {
+  white-space: nowrap;
   background: #ede9fe;
   color: #6d28d9;
 }

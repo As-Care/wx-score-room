@@ -77,3 +77,4 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_tx_score_request ON transactions(room_id, 
 CREATE INDEX IF NOT EXISTS idx_room_users_user_score ON room_users(user_id, score);
 CREATE INDEX IF NOT EXISTS idx_transactions_from ON transactions(from_user_id);
 CREATE INDEX IF NOT EXISTS idx_transactions_to ON transactions(to_user_id);
+CREATE INDEX IF NOT EXISTS idx_transactions_actor ON transactions(request_actor_id) WHERE request_actor_id IS NOT NULL;

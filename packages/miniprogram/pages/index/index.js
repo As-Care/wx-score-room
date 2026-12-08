@@ -6,6 +6,7 @@ Page({
   data: {
     statusBarHeight: 20,
     navBarHeight: 44,
+    navRightInset: 106,
     theme: 'light',
     avatarUrl: '',
     nickname: '',
@@ -29,8 +30,6 @@ Page({
     const cachedUser = app.globalData.userInfo;
     app.applySystemTheme(theme);
     this.setData({
-      statusBarHeight: app.globalData.statusBarHeight,
-      navBarHeight: app.globalData.navBarHeight,
       theme,
       avatarUrl: cachedUser?.avatar_url || '',
       nickname: cachedUser?.nickname || ''
@@ -41,11 +40,13 @@ Page({
     });
   },
 
+  onResize: function () {
+    this.setData(app.getNavigationLayout());
+  },
+
   onShow: function () {
     const theme = app.globalData.theme || 'light';
-    if (this.data.theme !== theme) {
-      this.setData({ theme });
-    }
+    this.setData({ ...app.getNavigationLayout(), theme });
     app.applySystemTheme(theme);
     this.fetchSystemConfig();
     if (this._isFirstShow) {
@@ -147,12 +148,15 @@ Page({
   initUserSession: function () {
     if (this._sessionPromise) return this._sessionPromise;
 
+    // 登录接口只返回基本资料，进行中房间由 /me 统一确认。
+    const fetchMe = () => app.request({ url: '/api/user/me', silent: true });
+    const loginAndFetchMe = () => this.executeFreshLogin().then(fetchMe);
     const loadUser = app.globalData.token
-      ? app.request({ url: '/api/user/me', silent: true }).catch((err) => {
-          if (err.code === 401) return this.executeFreshLogin();
+      ? fetchMe().catch((err) => {
+          if (err.code === 401) return loginAndFetchMe();
           throw err;
         })
-      : this.executeFreshLogin();
+      : loginAndFetchMe();
 
     this._sessionPromise = loadUser.then((user) => {
       this._verifiedToken = app.globalData.token;

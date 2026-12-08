@@ -37,6 +37,38 @@ function respond(request, data) {
   request.success({ statusCode: 200, data: { code: 0, data } });
 }
 
+test('首次登录会查进行中房间，首屏和同时刷新共用查询，房间结束后清除入口', async () => {
+  const room = { id: 8, room_code: 'ABC123', is_owner: false, player_count: 3 };
+  const requests = [];
+  let me;
+  const { page } = createClient('index', {
+    login: options => options.success({ code: 'wx-code' }),
+    request(req) {
+      if (req.url.endsWith('/config')) return respond(req, {});
+      requests.push(req.url.split('/').pop());
+      if (req.url.endsWith('/login')) return respond(req, { token: 'fresh', user });
+      assert.equal(req.header.Authorization, 'Bearer fresh');
+      me = req;
+    }
+  });
+  page.onLoad({});
+  page.onShow();
+  await new Promise(setImmediate);
+  assert.deepEqual(requests, ['login', 'me']);
+
+  const refresh = page.onPullDownRefresh();
+  assert.deepEqual(requests, ['login', 'me']);
+  respond(me, { ...user, active_room: room });
+  await refresh;
+  assert.deepEqual(page.data.activeRoom, room);
+
+  const next = page.onPullDownRefresh();
+  assert.deepEqual(requests, ['login', 'me', 'me']);
+  respond(me, { ...user, active_room: null });
+  await next;
+  assert.equal(page.data.activeRoom, null);
+});
+
 test('离线启动保留凭证，恢复后两次点击建房只提交一次', async () => {
   let online = false;
   let checks = 0;
@@ -72,7 +104,10 @@ test('业务码 401 触发重新登录，无凭证时下拉刷新也可重试失
   let logins = 0;
   const { app, page } = createClient('index', {
     request(req) {
-      if (req.url.endsWith('/user/me')) return req.success({ statusCode: 200, data: { code: 401 } });
+      if (req.url.endsWith('/user/me')) {
+        if (req.header.Authorization === 'Bearer expired') return req.success({ statusCode: 200, data: { code: 401 } });
+        return respond(req, { ...user, active_room: null });
+      }
       if (req.url.endsWith('/config')) return respond(req, {});
       assert.ok(req.url.endsWith('/user/login'));
       respond(req, { token: 'fresh', user });

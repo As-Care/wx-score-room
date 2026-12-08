@@ -175,6 +175,44 @@ adminRoutes.get('/api/admin/user/rooms', async (c) => {
   }
 });
 
+adminRoutes.delete('/api/admin/user/game-history', async (c) => {
+  try {
+    await authenticateAdmin(c.req.raw, c.env);
+    const rawId = c.req.query('userId');
+    const userId = Number(rawId);
+    if (!Number.isSafeInteger(userId) || userId <= 0 || String(userId) !== rawId) {
+      return jsonErr(400, '用户 ID 无效');
+    }
+
+    const db = c.env.DB;
+    await ensureSchema(db);
+    const targetUser = 'FROM users WHERE id = ?1 AND COALESCE(is_guest, 0) = 0';
+    const userInTransaction = '(from_user_id = ?1 OR to_user_id = ?1 OR request_actor_id = ?1)';
+    const linkedRoom = `SELECT room_code FROM rooms WHERE owner_id = ?1
+      UNION ALL
+      SELECT r.room_code FROM room_users ru JOIN rooms r ON r.id = ru.room_id WHERE ru.user_id = ?1
+      UNION ALL
+      SELECT r.room_code FROM transactions t JOIN rooms r ON r.id = t.room_id WHERE ${userInTransaction}
+      LIMIT 1`;
+    const canClear = `EXISTS (SELECT 1 ${targetUser}) AND NOT EXISTS (${linkedRoom})`;
+
+    // 检查和清理共用一个 D1 事务，期间不能插入新的房间关联。
+    const [user, transactions, memberships] = await db.batch<{ room_code: string | null }>([
+      db.prepare(`SELECT (${linkedRoom}) AS room_code ${targetUser}`).bind(userId),
+      db.prepare(`DELETE FROM transactions WHERE ${userInTransaction} AND ${canClear}`).bind(userId),
+      db.prepare(`DELETE FROM room_users WHERE user_id = ?1 AND ${canClear}`).bind(userId)
+    ]);
+    const target = user.results[0];
+    if (!target) return jsonErr(404, '用户不存在');
+    if (target.room_code !== null) {
+      return jsonErr(409, `该用户仍关联房间「${target.room_code}」。请先在房间管理中删除关联房间，再清空对局。`, 409);
+    }
+    return jsonOk({ cleared_records: transactions.meta.changes + memberships.meta.changes });
+  } catch (err) {
+    return handleRouteError(err, '清空用户对局失败');
+  }
+});
+
 // 5. 读取系统配置
 adminRoutes.get('/api/admin/config', async (c) => {
   try {

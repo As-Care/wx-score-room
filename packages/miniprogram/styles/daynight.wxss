@@ -1,0 +1,111 @@
+.daynight-sky {
+  box-sizing: border-box;
+  position: relative;
+  width: 50px;
+  height: 28px;
+  overflow: hidden;
+  border: 2px solid #86c3d7;
+  border-radius: 14px;
+  background: #9ee3fb;
+  transition: background-color 250ms, border-color 250ms;
+}
+
+.daynight-disc {
+  box-sizing: border-box;
+  position: absolute;
+  left: 1px;
+  top: 1px;
+  width: 22px;
+  height: 22px;
+  border: 2px solid #e1c348;
+  border-radius: 50%;
+  background: #ffdf6d;
+  transform: translateX(22px);
+  transition: transform 250ms ease-in-out, background-color 250ms, border-color 250ms;
+}
+
+.daynight-disc::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  right: 2px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: #dedec6;
+  box-shadow: -7px 3px 0 -0.5px #dedec6, -3px 9px 0 -0.5px #dedec6;
+  opacity: 0;
+  transition: opacity 180ms;
+}
+
+.daynight-cloud {
+  position: absolute;
+  left: 15px;
+  bottom: 4px;
+  width: 16px;
+  height: 8px;
+  border-radius: 5px;
+  background: #d3d3d3;
+  transition: transform 250ms cubic-bezier(.2,.8,.3,1.25), opacity 180ms;
+}
+
+.daynight-cloud::before, .daynight-cloud::after {
+  content: '';
+  position: absolute;
+  background: white;
+}
+
+.daynight-cloud::before {
+  left: 4px;
+  top: -3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1.4px #d3d3d3;
+}
+
+.daynight-cloud::after {
+  top: 1.4px;
+  right: 1.4px;
+  bottom: 1.4px;
+  left: 1.4px;
+  border-radius: 4px;
+}
+
+.daynight-stars {
+  position: absolute;
+  left: 26px;
+  top: 4px;
+  width: 2px;
+  height: 2px;
+  border-radius: 50%;
+  background: white;
+  box-shadow: 8px -1px 0 -0.3px white, 14px 5px 0 white, 5px 8px 0 -0.3px white,
+              11px 13px 0 -0.3px white, 1px 15px 0 white;
+  opacity: 0;
+}
+
+.theme-dark .daynight-sky {
+  background: #3c4145;
+  border-color: #1c1c1c;
+}
+
+.theme-dark .daynight-disc {
+  transform: translateX(0);
+  background: #fff;
+  border-color: #e3e3c7;
+}
+
+.theme-dark .daynight-disc::after { opacity: 1; }
+.theme-dark .daynight-cloud { opacity: 0; transform: translateY(4px) scale(.6); }
+.theme-dark .daynight-stars { opacity: 1; animation: daynight-twinkle 3s ease-in-out infinite alternate; }
+
+@keyframes daynight-twinkle {
+  from { opacity: .55; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .daynight-sky, .daynight-disc, .daynight-disc::after, .daynight-cloud { transition: none; }
+  .theme-dark .daynight-stars { animation: none; }
+}
