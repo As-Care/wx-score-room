@@ -120,7 +120,7 @@
                     </a-button>
                   </a-popconfirm>
                 </a-tooltip>
-                <a-tooltip :content="record.status !== 1 && record.player_count > 1 ? '进行中且多于一人的房间不可删除，请先强制结算' : '删除房间'" position="top">
+                <a-tooltip :content="requiresSettlement(record) ? '进行中的房间已有多人或有效流水，请先强制结算' : '删除房间'" position="top">
                   <a-popconfirm
                     content="确认删除该房间的所有数据（包含流水、玩家战绩和总积分）吗？此操作无法恢复。"
                     position="br"
@@ -134,7 +134,7 @@
                       size="small"
                       class="delete-btn"
                       :loading="record.deleteLoading"
-                      :disabled="record.status !== 1 && record.player_count > 1"
+                      :disabled="requiresSettlement(record)"
                     >
                       <template #icon><icon-delete /></template>
                     </a-button>
@@ -266,16 +266,51 @@
           </div>
         </div>
 
-        <!-- 3. 记账流水明细 -->
-        <div class="detail-card" style="margin-top: 16px">
+        <details v-if="ledgerAudit" class="detail-card audit-card" :open="ledgerAudit.mismatch_count > 0">
+          <summary>
+            <span class="detail-card-title">账目校验</span>
+            <a-tag :color="ledgerAudit.mismatch_count ? 'red' : 'green'" size="small">
+              {{ ledgerAudit.mismatch_count ? ledgerAudit.mismatch_count + ' 项差异' : '全部一致' }}
+            </a-tag>
+          </summary>
+          <div class="audit-table-scroll">
+            <table class="audit-table">
+              <thead>
+                <tr><th scope="col">核对项</th><th scope="col">当前记录</th><th scope="col">有效流水复算</th><th scope="col">差额（记录 − 复算）</th><th scope="col">流水</th></tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in ledgerAudit.rows" :key="row.user_id">
+                  <th scope="row">
+                    {{ row.nickname }}
+                    <span class="detail-card-sub">{{ row.user_id === 0 ? '系统' : '#' + row.user_id }}</span>
+                  </th>
+                  <td>{{ row.recorded === null ? '缺少成员记录' : formatScore(row.recorded) }}</td>
+                  <td>{{ formatScore(row.expected) }}</td>
+                  <td :class="{ 'loss-color': row.difference !== 0 }">
+                    {{ row.difference === null ? '无法比对' : (row.difference > 0 ? '+' : '') + formatScore(row.difference) }}
+                  </td>
+                  <td><a-button type="text" size="mini" @click="showRelatedTransactions(row)">查看</a-button></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </details>
+
+        <!-- 记账流水明细 -->
+        <div ref="transactionSection" class="detail-card" style="margin-top: 16px">
           <div class="detail-card-header">
             <span class="detail-card-title">📜 记账流水明细</span>
-            <span class="detail-card-sub">共 {{ transactions.length }} 条记录</span>
+            <span class="detail-card-sub">共 {{ visibleTransactions.length }} 条记录</span>
           </div>
-          <a-table :data="transactions" :pagination="false" :bordered="false" class="modal-table">
+          <div v-if="auditFilter" class="audit-filter">
+            {{ auditFilter.nickname }}{{ auditFilter.user_id ? ' #' + auditFilter.user_id : '' }} · 关联流水（含已撤销）
+            <a-button type="text" size="mini" @click="auditFilter = null">查看全部</a-button>
+          </div>
+          <a-table :data="visibleTransactions" :pagination="false" :bordered="false" class="modal-table">
             <template #columns>
-              <a-table-column title="局数" data-index="round_name" :width="80">
+              <a-table-column title="流水号 / 局数" data-index="round_name" :width="118">
                 <template #cell="{ record }">
+                  <span class="detail-card-sub">#{{ record.id }} </span>
                   <span :class="['round-badge', { 'round-undone': record.is_undone === 1 }]">{{ record.round_name }}</span>
                 </template>
               </a-table-column>
@@ -317,10 +352,8 @@
                 </template>
               </a-table-column>
             </template>
+            <template #empty><a-empty :description="auditFilter ? '没有关联流水' : '该房间暂无记分记录'" /></template>
           </a-table>
-          <div v-if="transactions.length === 0" class="empty-tx flex-center">
-            <a-empty description="该房间暂无记分记录" />
-          </div>
         </div>
       </div>
     </a-drawer>
@@ -328,7 +361,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { Message, Modal } from '@arco-design/web-vue';
 import { apiRequest } from '../utils/request';
@@ -427,8 +460,27 @@ const txLoading = ref(false);
 const detailRoom = ref(null);
 const detailPlayers = ref([]);
 const transactions = ref([]);
+const ledgerAudit = ref(null);
+const auditFilter = ref(null);
+const transactionSection = ref(null);
 const selectedRoomCode = ref('');
 const selectedTeaRecipientId = ref(undefined);
+const requiresSettlement = (room) => room.status === 0 && (room.player_count > 1 || room.has_valid_tx === 1);
+
+const visibleTransactions = computed(() => {
+  if (!auditFilter.value) return transactions.value;
+  const userId = auditFilter.value.user_id;
+  if (userId === 0) {
+    return transactions.value.filter((tx) => tx.to_user_id === 0 || tx.tea_deducted > 0);
+  }
+  return transactions.value.filter((tx) => tx.from_user_id === userId || tx.to_user_id === userId);
+});
+
+const showRelatedTransactions = async (row) => {
+  auditFilter.value = row;
+  await nextTick();
+  transactionSection.value?.scrollIntoView({ block: 'start' });
+};
 
 const validTxCount = computed(() => transactions.value.filter((t) => t.is_undone !== 1).length);
 
@@ -441,21 +493,28 @@ const settleSchemes = computed(() => {
   return calculateSettleSchemes(detailPlayers.value, detailRoom.value.accumulated_tea_money, recipientId);
 });
 
+let detailRequest = 0;
 const showTransactions = async (room) => {
+  const requestId = ++detailRequest;
   selectedRoomCode.value = room.room_code;
   drawerVisible.value = true;
   txLoading.value = true;
   detailRoom.value = null;
   detailPlayers.value = [];
   transactions.value = [];
+  ledgerAudit.value = null;
+  auditFilter.value = null;
   selectedTeaRecipientId.value = undefined;
 
   try {
     const detail = await apiRequest('/api/admin/room/detail', {
       params: { room_id: room.id }
     });
+    if (requestId !== detailRequest) return;
     detailRoom.value = detail.room || room;
+    selectedRoomCode.value = detailRoom.value.room_code;
     detailPlayers.value = detail.players || [];
+    ledgerAudit.value = detail.audit || null;
 
     // 与小程序一致：按时间正序给生效流水分配局数 R1, R2...，已撤销显示 —
     const formatted = (detail.transactions || []).map((t) => ({ ...t }));
@@ -470,9 +529,9 @@ const showTransactions = async (room) => {
     }
     transactions.value = formatted;
   } catch (err) {
-    Message.error(err.message || '获取房间详情失败');
+    if (requestId === detailRequest) Message.error(err.message || '获取房间详情失败');
   } finally {
-    txLoading.value = false;
+    if (requestId === detailRequest) txLoading.value = false;
   }
 };
 
@@ -559,7 +618,7 @@ const handleForceSettle = async (room) => {
 const confirmCleanupExpired = () => {
   Modal.confirm({
     title: '确认清理过期房间',
-    content: '将永久删除所有已超过系统设定超时时间且人数 ≤ 1 人的进行中空置房间（包含其关联流水与成员记录），此操作不可恢复，是否继续？',
+    content: '将删除已超时、人数不超过 1 人且没有有效流水的进行中房间及其关联记录。确认清理？',
     okText: '确认清理',
     cancelText: '取消',
     okButtonProps: { status: 'warning' },
@@ -775,8 +834,44 @@ body[arco-theme='dark'] .time-text {
   color: #a0aec0;
 }
 
-.empty-tx {
-  padding: 40px 0;
+.audit-card {
+  margin-top: 16px;
+}
+
+.audit-card summary {
+  cursor: pointer;
+}
+
+.audit-card summary .detail-card-title {
+  margin-right: 8px;
+}
+
+.audit-table-scroll {
+  margin-top: 12px;
+  overflow-x: auto;
+}
+
+.audit-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.audit-table th,
+.audit-table td {
+  padding: 8px;
+  border-bottom: 1px solid var(--color-neutral-3);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.audit-table th:first-child {
+  text-align: left;
+}
+
+.audit-filter {
+  margin-bottom: 8px;
+  color: var(--color-text-2);
 }
 
 .win-color {

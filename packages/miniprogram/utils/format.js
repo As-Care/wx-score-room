@@ -60,7 +60,7 @@ function formatTransactionsList(transactions) {
   for (let i = formatted.length - 1; i >= 0; i--) {
     if (formatted[i].is_undone !== 1) {
       roundCounter++;
-      formatted[i].round_name = `R${roundCounter}`;
+      formatted[i].round_name = `R${formatted[i].round_no ?? roundCounter}`;
     } else {
       formatted[i].round_name = '—';
     }

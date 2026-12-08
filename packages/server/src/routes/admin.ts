@@ -1,11 +1,13 @@
 import { Hono } from 'hono';
 import { ensureSchema } from '../db/schema';
+import { auditRoomLedger } from '../services/ledgerAudit';
 import {
   broadcastRoomUpdate,
   cleanupExpiredRooms,
   deleteRoomCascade,
   fetchRoomFullState,
-  getSystemConfigs
+  getSystemConfigs,
+  singleEmptyRoom
 } from '../services/room';
 import type { AppEnv } from '../types';
 import { authenticateAdmin, issueAdminToken, verifyAdminLogin } from '../utils/auth';
@@ -312,6 +314,7 @@ adminRoutes.get('/api/admin/rooms', async (c) => {
                   r.version, r.status, r.created_at,
                   u.nickname as owner_nickname,
                   (SELECT COUNT(1) FROM room_users ru WHERE ru.room_id = r.id) as player_count,
+                  EXISTS (SELECT 1 FROM transactions t WHERE t.room_id = r.id AND t.is_undone = 0) as has_valid_tx,
                   (SELECT u2.nickname FROM room_users ru2 JOIN users u2 ON ru2.user_id = u2.id WHERE ru2.room_id = r.id AND ru2.score > 0 ORDER BY ru2.score DESC LIMIT 1) as max_winner_name,
                   (SELECT ROUND(ru2.score, 2) FROM room_users ru2 WHERE ru2.room_id = r.id AND ru2.score > 0 ORDER BY ru2.score DESC LIMIT 1) as max_winner_score,
                   (SELECT u3.nickname FROM room_users ru3 JOIN users u3 ON ru3.user_id = u3.id WHERE ru3.room_id = r.id AND ru3.score < 0 ORDER BY ru3.score ASC LIMIT 1) as max_loser_name,
@@ -363,9 +366,9 @@ adminRoutes.post('/api/admin/room/settle', async (c) => {
       .run();
 
     if (c.executionCtx?.waitUntil) {
-      c.executionCtx.waitUntil(broadcastRoomUpdate(roomId, c.env.DB, c.env.ROOM_DO));
+      c.executionCtx.waitUntil(broadcastRoomUpdate(roomId, c.env.ROOM_DO));
     } else {
-      broadcastRoomUpdate(roomId, c.env.DB, c.env.ROOM_DO).catch((e) => console.error('管理员结算广播失败', e));
+      broadcastRoomUpdate(roomId, c.env.ROOM_DO).catch((e) => console.error('管理员结算广播失败', e));
     }
 
     return jsonOk({ success: true });
@@ -403,7 +406,8 @@ adminRoutes.get('/api/admin/room/detail', async (c) => {
         owner_nickname: owner?.nickname || '未知用户'
       },
       players: sortedPlayers,
-      transactions: fullState.transactions
+      transactions: fullState.transactions,
+      audit: auditRoomLedger(fullState)
     });
   } catch (err) {
     return handleRouteError(err, '获取房间详情失败');
@@ -451,26 +455,11 @@ adminRoutes.delete('/api/admin/room', async (c) => {
       return jsonErr(400, '缺失房间ID');
     }
 
-    const room = await c.env.DB
-      .prepare(
-        `SELECT r.status,
-                (SELECT COUNT(1) FROM room_users ru WHERE ru.room_id = r.id) as player_count
-         FROM rooms r
-         WHERE r.id = ?`
-      )
-      .bind(roomId)
-      .first<{ status: number; player_count: number }>();
-
-    if (!room) {
-      return jsonErr(404, '房间不存在');
+    const deleted = await deleteRoomCascade(c.env.DB, roomId, `status = 1 OR (${singleEmptyRoom})`);
+    if (!deleted) {
+      const room = await c.env.DB.prepare('SELECT 1 FROM rooms WHERE id = ?').bind(roomId).first();
+      return room ? jsonErr(400, '进行中的房间已有多人或有效流水，请先强制结算') : jsonErr(404, '房间不存在');
     }
-
-    const canDelete = room.status === 1 || (room.status === 0 && room.player_count <= 1);
-    if (!canDelete) {
-      return jsonErr(400, '进行中且多于一人的房间不可删除，请先强制结算');
-    }
-
-    await deleteRoomCascade(c.env.DB, roomId);
 
     return jsonOk({ success: true });
   } catch (err) {

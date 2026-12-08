@@ -168,11 +168,12 @@ App({
     }
 
     return new Promise((resolve, reject) => {
+      const requestToken = that.globalData.token;
       const header = {
         'content-type': 'application/json'
       };
-      if (that.globalData.token) {
-        header['Authorization'] = `Bearer ${that.globalData.token}`;
+      if (requestToken) {
+        header['Authorization'] = `Bearer ${requestToken}`;
       }
 
       wx.request({
@@ -184,10 +185,11 @@ App({
         success: (res) => {
           if (loading) wx.hideLoading();
 
-          // HTTP 401：登录失效
-          if (res.statusCode === 401) {
-            that.clearSession();
-            if (!silent && !that._isHandlingAuthError) {
+          // 兼容小程序后端 HTTP 200 + 业务码 401。
+          if (res.statusCode === 401 || (res.statusCode === 200 && res.data?.code === 401)) {
+            const isCurrentSession = requestToken === that.globalData.token;
+            if (isCurrentSession) that.clearSession();
+            if (isCurrentSession && !silent && !that._isHandlingAuthError) {
               const pages = getCurrentPages();
               const currentRoute = pages.length ? pages[pages.length - 1].route : '';
               if (currentRoute !== 'pages/index/index') {
@@ -201,7 +203,9 @@ App({
                 });
               }
             }
-            reject(new Error('Unauthorized'));
+            const err = new Error(res.data?.message || '登录状态已失效');
+            err.code = 401;
+            reject(err);
             return;
           }
 
@@ -209,7 +213,10 @@ App({
           if (res.statusCode === 403) {
             const banMsg = res.data?.message || '您的账号已被管理员封禁，无法使用系统服务';
             that.handleBannedState(banMsg);
-            reject(new Error(banMsg));
+            const err = new Error(banMsg);
+            err.code = 403;
+            err.statusCode = 403;
+            reject(err);
             return;
           }
 
@@ -218,7 +225,9 @@ App({
             if (!silent) {
               wx.showToast({ title: errMsg, icon: 'none' });
             }
-            reject(new Error(errMsg));
+            const err = new Error(errMsg);
+            err.statusCode = res.statusCode;
+            reject(err);
             return;
           }
 
@@ -230,7 +239,9 @@ App({
             if (!silent) {
               wx.showToast({ title: errMsg, icon: 'none' });
             }
-            reject(new Error(errMsg));
+            const err = new Error(errMsg);
+            err.code = apiRes.code;
+            reject(err);
           }
         },
         fail: (err) => {

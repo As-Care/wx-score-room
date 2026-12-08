@@ -15,6 +15,26 @@
   box-sizing: border-box;
 }
 
+.pending-score {
+  margin: 8rpx 30rpx;
+  padding: 12rpx 20rpx;
+  gap: 16rpx;
+  border: 1px solid var(--theme-color-green);
+  border-radius: 12rpx;
+  color: var(--text-primary);
+  font-size: 26rpx;
+}
+
+.pending-score-detail {
+  color: var(--text-secondary);
+  font-size: 24rpx;
+  overflow-wrap: anywhere;
+}
+
+.pending-score van-button {
+  flex-shrink: 0;
+}
+
 /* 头部状态卡片 */
 .room-header-card {
   margin-top: 15rpx;
@@ -403,6 +423,21 @@
   padding: 40rpx 0;
   color: var(--text-secondary);
   font-size: 26rpx;
+}
+
+.tx-load-more {
+  flex: none;
+  width: 100%;
+  margin: 8rpx 0;
+  padding: 16rpx;
+  background: transparent;
+  color: #08765c;
+  font-size: 26rpx;
+  line-height: 44rpx;
+}
+
+.tx-load-more::after {
+  border: none;
 }
 
 /* 二维码弹窗 */
@@ -1662,6 +1697,10 @@
 
 .theme-dark .tx-item {
   border-bottom-color: rgba(255, 255, 255, 0.06);
+}
+
+.theme-dark .tx-load-more {
+  color: #75dec1;
 }
 
 .theme-dark .tx-round-tag {

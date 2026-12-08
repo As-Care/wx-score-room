@@ -1,4 +1,5 @@
 import type { Bindings } from '../types';
+import { fetchRoomState } from '../services/room';
 
 /**
  * Durable Object 房间实时网关类（基于 WebSocket Hibernation API 节省计算时长）
@@ -6,8 +7,11 @@ import type { Bindings } from '../types';
 export class RoomDO implements DurableObject {
   state: DurableObjectState;
 
-  constructor(state: DurableObjectState, _env: Bindings) {
+  db: D1Database;
+
+  constructor(state: DurableObjectState, env: Bindings) {
     this.state = state;
+    this.db = env.DB;
   }
 
   getOnlineUserIds(excludeSocket?: WebSocket): number[] {
@@ -20,7 +24,7 @@ export class RoomDO implements DurableObject {
       }
       const tags = this.state.getTags(ws);
       if (tags && tags.length > 0) {
-        const id = parseInt(tags[0], 10);
+        const id = Number(tags.find(tag => /^\d+$/.test(tag)));
         if (!Number.isNaN(id) && id > 0) {
           idsSet.add(id);
         }
@@ -48,6 +52,20 @@ export class RoomDO implements DurableObject {
     }
   }
 
+  async sendRoomState(roomId: number, paged: boolean, sockets: WebSocket[]): Promise<void> {
+    if (!sockets.length) return;
+    const state = await fetchRoomState(this.db, roomId, paged);
+    if (!state) return;
+    const message = JSON.stringify({ type: 'update', ...state, onlineUserIds: this.getOnlineUserIds() });
+    for (const ws of sockets) {
+      try {
+        ws.send(message);
+      } catch {
+        // 套接字可能已在读库期间断开。
+      }
+    }
+  }
+
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
 
@@ -58,24 +76,18 @@ export class RoomDO implements DurableObject {
     }
 
     if (url.pathname === '/broadcast') {
-      const body = await request.text();
-      let sendContent = body;
-      try {
-        const payload = JSON.parse(body) as Record<string, unknown>;
-        payload.onlineUserIds = this.getOnlineUserIds();
-        sendContent = JSON.stringify(payload);
-      } catch {
-        // 原样透传非 JSON 内容
-      }
-
+      // 旧 Worker 在请求正文里发送快照，滚动发布时同样按连接版本分发。
+      const roomId = Number(url.searchParams.get('room_id') ||
+        (await request.json<{ room?: { id?: number } }>()).room?.id);
+      if (!Number.isSafeInteger(roomId) || roomId <= 0) return new Response('Invalid room ID', { status: 400 });
+      const paged: WebSocket[] = [];
+      const legacy: WebSocket[] = [];
       for (const ws of this.state.getWebSockets()) {
         if (ws.readyState === 2 || ws.readyState === 3) continue;
-        try {
-          ws.send(sendContent);
-        } catch {
-          // 忽略已断连套接字
-        }
+        if (this.state.getTags(ws).includes('bill_paged')) paged.push(ws);
+        else legacy.push(ws);
       }
+      await Promise.all([this.sendRoomState(roomId, true, paged), this.sendRoomState(roomId, false, legacy)]);
       return new Response('OK');
     }
 
@@ -87,7 +99,8 @@ export class RoomDO implements DurableObject {
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
 
-    this.state.acceptWebSocket(server, [userId]);
+    const tags = url.searchParams.get('bill_paged') === '1' ? [userId, 'bill_paged'] : [userId];
+    this.state.acceptWebSocket(server, tags);
     this.broadcastOnlineStatus();
 
     return new Response(null, {

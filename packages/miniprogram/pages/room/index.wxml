@@ -31,6 +31,14 @@
       <text class="status-indicator-text">{{wsStatusText}}</text>
     </view>
 
+    <view wx:if="{{pendingScoreText}}" class="pending-score flex-row justify-between align-center">
+      <view class="flex-column">
+        <text>上一笔记分待确认</text>
+        <text class="pending-score-detail">{{pendingScoreText}}</text>
+      </view>
+      <van-button size="small" bindtap="retryPendingScore">重试上一笔</van-button>
+    </view>
+
     <!-- 房间头部看板 (茶水钱和状态) -->
     <view class="glass-card room-header-card">
       <view class="justify-between align-center">
@@ -241,7 +249,14 @@
             </view>
           </view>
         </view>
-        <view class="tx-empty flex-center" wx:if="{{displayTransactions.length === 0}}">
+        <button
+          wx:if="{{billHasMore || billLoading || billLoadError}}"
+          class="tx-load-more"
+          bindtap="onLoadMoreBills"
+          disabled="{{billLoading}}"
+          loading="{{billLoading}}"
+        >{{billLoading ? '正在加载…' : (billLoadError ? '加载失败，点击重试' : '加载更早记录')}}</button>
+        <view class="tx-empty flex-center" wx:elif="{{displayTransactions.length === 0 && !isLoadingData}}">
           <text>{{activeBillTab === 'player' ? '该玩家暂无相关记账记录' : '暂无记账记录，点击上方玩家头像开始吧~'}}</text>
         </view>
       </view>

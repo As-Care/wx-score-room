@@ -1,18 +1,22 @@
 import { Hono } from 'hono';
 import { ensureSchema } from '../db/schema';
+import { recordScore, undoScore } from '../services/ledger';
+import { fetchBillPage, parseBillCursor } from '../services/billPage';
 import {
   autoSettleInactiveRooms,
   broadcastRoomUpdate,
   cleanupExpiredRooms,
   deleteRoomCascade,
-  fetchRoomFullState,
+  singleEmptyRoom,
+  expiredSingleRoom,
+  fetchRoomState,
   getPublicAssetBase,
   getSystemConfigs,
   getWechatAccessToken,
   parseTimeoutMinutes
 } from '../services/room';
 import type { AppEnv, RoomRow } from '../types';
-import { authenticateUser } from '../utils/auth';
+import { authenticateUser, findSessionUser } from '../utils/auth';
 import {
   parseNonNegativeScore,
   parsePositiveInt,
@@ -130,9 +134,7 @@ roomRoutes.post('/api/room/create', async (c) => {
       const existingSingleRoom = await c.env.DB
         .prepare(
           `SELECT id FROM rooms
-           WHERE owner_id = ?
-             AND status = 0
-             AND (SELECT COUNT(1) FROM room_users ru WHERE ru.room_id = rooms.id) <= 1
+           WHERE owner_id = ? AND ${singleEmptyRoom}
            ORDER BY id DESC
            LIMIT 1`
         )
@@ -140,7 +142,7 @@ roomRoutes.post('/api/room/create', async (c) => {
         .first<{ id: number }>();
 
       if (existingSingleRoom) {
-        await deleteRoomCascade(c.env.DB, existingSingleRoom.id);
+        await deleteRoomCascade(c.env.DB, existingSingleRoom.id, `owner_id = ? AND ${singleEmptyRoom}`, [user.id]);
       }
     } else {
       const { singleExpireMinutes } = parseTimeoutMinutes(configs);
@@ -148,6 +150,7 @@ roomRoutes.post('/api/room/create', async (c) => {
       const existingRoom = await c.env.DB
         .prepare(
           `SELECT r.id, r.room_code, r.created_at,
+                  EXISTS (SELECT 1 FROM transactions WHERE room_id = r.id AND is_undone = 0) AS has_valid_tx,
                   (SELECT COUNT(1) FROM room_users ru_cnt WHERE ru_cnt.room_id = r.id) as player_count,
                   CAST((strftime('%s', 'now') - strftime('%s', r.created_at)) / 60 AS INTEGER) as age_minutes
            FROM rooms r
@@ -162,7 +165,7 @@ roomRoutes.post('/api/room/create', async (c) => {
 
       if (existingRoom) {
         let expireMinutes = 0;
-        if ((existingRoom.player_count || 0) <= 1) {
+        if ((existingRoom.player_count || 0) <= 1 && !existingRoom.has_valid_tx) {
           let ageMinutes = existingRoom.age_minutes;
           if (typeof ageMinutes !== 'number' || Number.isNaN(ageMinutes)) {
             ageMinutes = 0;
@@ -268,33 +271,21 @@ roomRoutes.post('/api/room/join', async (c) => {
         .run();
     }
 
-    const room = await c.env.DB
-      .prepare('SELECT * FROM rooms WHERE room_code = ?')
-      .bind(roomCode)
-      .first<RoomRow>();
+    const { singleExpireMinutes } = parseTimeoutMinutes(configs);
+    const modifier = `-${singleExpireMinutes} minutes`;
+    const existingRoom = await c.env.DB
+      .prepare(`SELECT *, (${expiredSingleRoom}) AS expired FROM rooms WHERE room_code = ?`)
+      .bind(modifier, roomCode)
+      .first<RoomRow & { expired: number }>();
 
-    if (!room) {
+    if (!existingRoom) {
       return jsonErr(404, '房间不存在，可能已过期释放');
     }
+    const { expired, ...room } = existingRoom;
 
     // 检查是否已超配置时长的单人空置过期房，若是则立即释放
-    if (room.status === 0) {
-      const { singleExpireMinutes } = parseTimeoutMinutes(configs);
-      const expiredCheck = await c.env.DB
-        .prepare(
-          `SELECT 1 as expired FROM rooms
-           WHERE id = ?
-             AND status = 0
-             AND created_at < datetime('now', ?)
-             AND (SELECT COUNT(1) FROM room_users ru WHERE ru.room_id = rooms.id) <= 1`
-        )
-        .bind(room.id, `-${singleExpireMinutes} minutes`)
-        .first<{ expired: number }>();
-
-      if (expiredCheck) {
-        await deleteRoomCascade(c.env.DB, room.id);
-        return jsonErr(404, `该房间已超过${singleExpireMinutes}分钟未开始，已自动过期释放`);
-      }
+    if (expired && await deleteRoomCascade(c.env.DB, room.id, expiredSingleRoom, [modifier])) {
+      return jsonErr(404, `该房间已超过${singleExpireMinutes}分钟未开始，已自动过期释放`);
     }
 
     const member = await c.env.DB
@@ -307,13 +298,19 @@ roomRoutes.post('/api/room/join', async (c) => {
     }
 
     if (!member) {
-      await c.env.DB.batch([
+      const [joined] = await c.env.DB.batch([
         c.env.DB
-          .prepare('INSERT OR IGNORE INTO room_users (room_id, user_id, score) VALUES (?, ?, 0)')
-          .bind(room.id, user.id),
-        c.env.DB.prepare('UPDATE rooms SET version = version + 1 WHERE id = ?').bind(room.id)
+          .prepare(`INSERT OR IGNORE INTO room_users (room_id, user_id, score)
+                    SELECT id, ?, 0 FROM rooms WHERE id = ? AND status = 0`)
+          .bind(user.id, room.id),
+        c.env.DB.prepare('UPDATE rooms SET version = version + 1 WHERE id = ? AND status = 0').bind(room.id)
       ]);
-      await broadcastRoomUpdate(room.id, c.env.DB, c.env.ROOM_DO);
+      if (!joined.meta.changes) {
+        const existing = await c.env.DB.prepare('SELECT 1 FROM room_users WHERE room_id = ? AND user_id = ?')
+          .bind(room.id, user.id).first();
+        if (!existing) return jsonErr(409, '房间已结算或已被释放');
+      }
+      await broadcastRoomUpdate(room.id, c.env.ROOM_DO);
     }
 
     return jsonOk(room);
@@ -365,14 +362,16 @@ roomRoutes.post('/api/room/set-tea', async (c) => {
       return jsonErr(403, '房间对局已结算锁定');
     }
 
-    await c.env.DB
+    const updated = await c.env.DB
       .prepare(
-        'UPDATE rooms SET total_tea_money = ?, tea_money_per_tx = ?, tea_mode = ?, version = version + 1 WHERE id = ? AND status = 0'
+        `UPDATE rooms SET total_tea_money = ?, tea_money_per_tx = ?, tea_mode = ?, version = version + 1
+         WHERE id = ? AND status = 0 AND COALESCE(accumulated_tea_money, 0) <= ?`
       )
-      .bind(totalTea, perTxTea, teaMode, roomId)
+      .bind(totalTea, perTxTea, teaMode, roomId, totalTea)
       .run();
+    if (!updated.meta.changes) return jsonErr(409, '房间已结算，或茶水上限低于当前已收分值');
 
-    await broadcastRoomUpdate(roomId, c.env.DB, c.env.ROOM_DO);
+    await broadcastRoomUpdate(roomId, c.env.ROOM_DO);
     return jsonOk({ status: 'ok' });
   } catch (err) {
     return handleRouteError(err, '设置茶水失败');
@@ -391,7 +390,11 @@ roomRoutes.post('/api/room/score', async (c) => {
     const rawToUserId = body.to_user_id === 0 || body.to_user_id === '0' ? 0 : parsePositiveInt(body.to_user_id);
     const requestedFromUserId = body.from_user_id !== undefined ? parsePositiveInt(body.from_user_id) : null;
     const deductTea = Boolean(body.deduct_tea);
+    const requestId = body.request_id;
 
+    if (requestId !== undefined && (typeof requestId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(requestId))) {
+      return jsonErr(400, '记分请求编号无效');
+    }
     if (!roomId) {
       return jsonErr(400, '缺失有效的房间ID');
     }
@@ -406,6 +409,13 @@ roomRoutes.post('/api/room/score', async (c) => {
     const isProxyScore = fromUserId !== user.id;
     const isPureTea = rawToUserId === 0 || rawToUserId === fromUserId;
 
+    const result = await recordScore(c.env.DB, roomId, user.id, fromUserId, isPureTea ? 0 : rawToUserId,
+      amount, deductTea, requestId ?? null);
+    if (result === 'conflict') return jsonErr(409, '这笔记分编号已用于其他内容，请核对账单');
+    if (result === 'recorded') await broadcastRoomUpdate(roomId, c.env.ROOM_DO);
+    if (result === 'recorded' || result === 'replayed') return jsonOk({ status: 'ok' });
+
+    // 已提交的重试上面直接成功。只有未入账的新请求才按当前房间状态解释失败原因。
     const [room, fromMember] = await Promise.all([
       c.env.DB.prepare('SELECT * FROM rooms WHERE id = ?').bind(roomId).first<RoomRow>(),
       c.env.DB
@@ -441,88 +451,18 @@ roomRoutes.post('/api/room/score', async (c) => {
       if (room.total_tea_money <= 0) {
         return jsonErr(400, '本房间未设置茶水规则，无需缴纳');
       }
-      const remainingTea = roundScore(room.total_tea_money - room.accumulated_tea_money);
-      if (remainingTea <= 0) {
+      if (roundScore(room.total_tea_money - room.accumulated_tea_money) <= 0) {
         return jsonErr(400, '本房间茶水费已收齐，无需缴纳');
       }
-
-      const actualTea = roundScore(Math.min(amount, remainingTea));
-
-      // 确保 id = 0 的系统虚拟茶水金库存在（外键兼容）
-      await c.env.DB
-        .prepare(
-          "INSERT OR IGNORE INTO users (id, openid, nickname, avatar_url, status) VALUES (0, 'system_tea_vault', '茶水金库', '', 1)"
-        )
-        .run();
-
-      await c.env.DB.batch([
-        c.env.DB
-          .prepare('UPDATE room_users SET score = ROUND(score - ?, 2) WHERE room_id = ? AND user_id = ?')
-          .bind(actualTea, roomId, fromUserId),
-        c.env.DB
-          .prepare(
-            'UPDATE rooms SET accumulated_tea_money = ROUND(accumulated_tea_money + ?, 2), version = version + 1 WHERE id = ?'
-          )
-          .bind(actualTea, roomId),
-        c.env.DB
-          .prepare(
-            'INSERT INTO transactions (room_id, from_user_id, to_user_id, amount, tea_deducted, is_undone) VALUES (?, ?, 0, ?, ?, 0)'
-          )
-          .bind(roomId, fromUserId, actualTea, actualTea)
-      ]);
-
-      await broadcastRoomUpdate(roomId, c.env.DB, c.env.ROOM_DO);
-      return jsonOk({ status: 'ok' });
+    } else {
+      const toMember = await c.env.DB
+        .prepare('SELECT 1 FROM room_users WHERE room_id = ? AND user_id = ?')
+        .bind(roomId, rawToUserId)
+        .first();
+      if (!toMember) return jsonErr(400, '得分玩家不在当前房间内');
     }
 
-    // 普通记分：校验收款人也在房间内
-    const toMember = await c.env.DB
-      .prepare('SELECT 1 FROM room_users WHERE room_id = ? AND user_id = ?')
-      .bind(roomId, rawToUserId)
-      .first();
-
-    if (!toMember) {
-      return jsonErr(400, '得分玩家不在当前房间内');
-    }
-
-    let teaDeducted = 0;
-    if (deductTea && room.tea_money_per_tx > 0) {
-      const remainingTea = roundScore(room.total_tea_money - room.accumulated_tea_money);
-      if (remainingTea > 0) {
-        const rawTea =
-          room.tea_mode === 1
-            ? amount * (room.tea_money_per_tx / 100)
-            : room.tea_money_per_tx;
-        teaDeducted = roundScore(Math.min(rawTea, remainingTea, amount));
-      }
-    }
-
-    const finalScoreChange = roundScore(amount - teaDeducted);
-
-    const statements: D1PreparedStatement[] = [
-      c.env.DB
-        .prepare('UPDATE room_users SET score = ROUND(score - ?, 2) WHERE room_id = ? AND user_id = ?')
-        .bind(amount, roomId, fromUserId),
-      c.env.DB
-        .prepare('UPDATE room_users SET score = ROUND(score + ?, 2) WHERE room_id = ? AND user_id = ?')
-        .bind(finalScoreChange, roomId, rawToUserId),
-      c.env.DB
-        .prepare(
-          'INSERT INTO transactions (room_id, from_user_id, to_user_id, amount, tea_deducted, is_undone) VALUES (?, ?, ?, ?, ?, 0)'
-        )
-        .bind(roomId, fromUserId, rawToUserId, amount, teaDeducted),
-      c.env.DB
-        .prepare(
-          teaDeducted > 0
-            ? 'UPDATE rooms SET accumulated_tea_money = ROUND(accumulated_tea_money + ?, 2), version = version + 1 WHERE id = ?'
-            : 'UPDATE rooms SET version = version + 1 WHERE id = ?'
-        )
-        .bind(...(teaDeducted > 0 ? [teaDeducted, roomId] : [roomId]))
-    ];
-
-    await c.env.DB.batch(statements);
-    await broadcastRoomUpdate(roomId, c.env.DB, c.env.ROOM_DO);
-    return jsonOk({ status: 'ok' });
+    return jsonErr(409, '房间状态、成员或剩余茶水已变更，请刷新后重试');
   } catch (err) {
     return handleRouteError(err, '记分操作失败');
   }
@@ -572,43 +512,10 @@ roomRoutes.post('/api/room/undo', async (c) => {
       return jsonErr(403, '仅收款人或房主可撤销该笔记录');
     }
 
-    // 先做原子条件抢占，避免并发双击导致重复回滚分数
-    const claimRes = await c.env.DB
-      .prepare('UPDATE transactions SET is_undone = 1 WHERE id = ? AND room_id = ? AND is_undone = 0')
-      .bind(transactionId, roomId)
-      .run();
+    const undone = await undoScore(c.env.DB, roomId, transactionId, user.id);
+    if (!undone) return jsonErr(409, '该笔记分已撤销或房间状态已变更，请刷新查看');
 
-    if (!claimRes.meta || claimRes.meta.changes === 0) {
-      return jsonErr(400, '该交易记录已被撤销');
-    }
-
-    const originalAmount = roundScore(tx.amount);
-    const teaDeducted = roundScore(tx.tea_deducted);
-    const finalScoreChange = roundScore(originalAmount - teaDeducted);
-
-    const statements: D1PreparedStatement[] = [
-      c.env.DB
-        .prepare('UPDATE room_users SET score = ROUND(score + ?, 2) WHERE room_id = ? AND user_id = ?')
-        .bind(originalAmount, roomId, tx.from_user_id),
-      c.env.DB
-        .prepare(
-          teaDeducted > 0
-            ? 'UPDATE rooms SET accumulated_tea_money = MAX(0, ROUND(accumulated_tea_money - ?, 2)), version = version + 1 WHERE id = ?'
-            : 'UPDATE rooms SET version = version + 1 WHERE id = ?'
-        )
-        .bind(...(teaDeducted > 0 ? [teaDeducted, roomId] : [roomId]))
-    ];
-
-    if (!isPureTeaTx) {
-      statements.push(
-        c.env.DB
-          .prepare('UPDATE room_users SET score = ROUND(score - ?, 2) WHERE room_id = ? AND user_id = ?')
-          .bind(finalScoreChange, roomId, tx.to_user_id)
-      );
-    }
-
-    await c.env.DB.batch(statements);
-    await broadcastRoomUpdate(roomId, c.env.DB, c.env.ROOM_DO);
+    await broadcastRoomUpdate(roomId, c.env.ROOM_DO);
 
     return jsonOk({ status: 'ok' });
   } catch (err) {
@@ -656,20 +563,39 @@ roomRoutes.get('/api/room/poll', async (c) => {
       });
     }
 
-    const fullState = await fetchRoomFullState(c.env.DB, roomId);
+    const fullState = await fetchRoomState(c.env.DB, roomId, c.req.query('bill_paged') === '1');
     if (!fullState) {
       return jsonErr(404, '房间不存在');
     }
 
     return jsonOk({
       has_update: true,
-      room: fullState.room,
-      players: fullState.players,
-      transactions: fullState.transactions,
+      ...fullState,
       has_viewed_settle: hasViewedSettle
     });
   } catch (err) {
     return handleRouteError(err, '同步失败');
+  }
+});
+
+roomRoutes.get('/api/room/transactions', async (c) => {
+  try {
+    await ensureSchema(c.env.DB);
+    const user = await authenticateUser(c.req.raw, c.env.DB);
+    const roomId = parsePositiveInt(c.req.query('room_id'));
+    if (!roomId) return jsonErr(400, '缺失房间ID');
+    const rawCursor = c.req.query('cursor');
+    const cursor = rawCursor === undefined ? null : parseBillCursor(rawCursor);
+    if (rawCursor !== undefined && !cursor) return jsonErr(400, '无效的账单游标');
+    const filter = c.req.query('user_id');
+    const userId = filter === undefined ? undefined : Number(filter);
+    if (userId !== undefined && (!Number.isSafeInteger(userId) || userId <= 0)) return jsonErr(400, '无效的玩家ID');
+    const page = await fetchBillPage(c.env.DB, roomId, user.id, cursor, userId);
+    if (page.error === 403) return jsonErr(403, '您不是该房间成员，无权查看账单');
+    if (page.error === 404) return jsonErr(404, '房间不存在');
+    return jsonOk(page);
+  } catch (err) {
+    return handleRouteError(err, '加载账单失败');
   }
 });
 
@@ -715,15 +641,22 @@ roomRoutes.post('/api/room/settle', async (c) => {
       return jsonErr(400, '房间内暂无有效记账记录，无法结算');
     }
 
-    await c.env.DB
-      .prepare('UPDATE rooms SET status = 1, version = version + 1 WHERE id = ? AND status = 0')
-      .bind(roomId)
+    const settled = await c.env.DB
+      .prepare(`UPDATE rooms SET status = 1, version = version + 1 WHERE id = ? AND status = 0 AND owner_id = ?
+                AND (SELECT COUNT(*) FROM room_users WHERE room_id = rooms.id) > 1
+                AND EXISTS (SELECT 1 FROM transactions WHERE room_id = rooms.id AND is_undone = 0)`)
+      .bind(roomId, user.id)
       .run();
+    if (!settled.meta.changes) {
+      const closed = await c.env.DB.prepare('SELECT 1 FROM rooms WHERE id = ? AND status = 1').bind(roomId).first();
+      if (closed) return jsonOk({ status: 'ok' });
+      return jsonErr(409, '房间状态已变更，请刷新后重试');
+    }
 
     if (c.executionCtx?.waitUntil) {
-      c.executionCtx.waitUntil(broadcastRoomUpdate(roomId, c.env.DB, c.env.ROOM_DO));
+      c.executionCtx.waitUntil(broadcastRoomUpdate(roomId, c.env.ROOM_DO));
     } else {
-      broadcastRoomUpdate(roomId, c.env.DB, c.env.ROOM_DO).catch((e) => console.error('广播结算通知失败', e));
+      broadcastRoomUpdate(roomId, c.env.ROOM_DO).catch((e) => console.error('广播结算通知失败', e));
     }
 
     return jsonOk({ status: 'ok' });
@@ -780,7 +713,9 @@ roomRoutes.post('/api/room/delete', async (c) => {
       return jsonErr(403, '只有房主才可以删除该房间');
     }
 
-    await deleteRoomCascade(c.env.DB, roomId);
+    if (!await deleteRoomCascade(c.env.DB, roomId, 'owner_id = ?', [user.id])) {
+      return jsonErr(409, '房主已变更或该房间已删除');
+    }
 
     return jsonOk({ success: true });
   } catch (err) {
@@ -846,7 +781,7 @@ roomRoutes.post('/api/room/guest/add', async (c) => {
       c.env.DB.prepare('UPDATE rooms SET version = version + 1 WHERE id = ?').bind(roomId)
     ]);
 
-    await broadcastRoomUpdate(roomId, c.env.DB, c.env.ROOM_DO);
+    await broadcastRoomUpdate(roomId, c.env.ROOM_DO);
 
     return jsonOk({
       user_id: guestUserId,
@@ -914,12 +849,29 @@ roomRoutes.post('/api/room/guest/rename', async (c) => {
       c.env.DB.prepare('UPDATE rooms SET version = version + 1 WHERE id = ?').bind(roomId)
     ]);
 
-    await broadcastRoomUpdate(roomId, c.env.DB, c.env.ROOM_DO);
+    await broadcastRoomUpdate(roomId, c.env.ROOM_DO);
     return jsonOk({ success: true, user_id: targetUserId, nickname });
   } catch (err) {
     return handleRouteError(err, '修改虚拟牌友昵称失败');
   }
 });
+
+// 移出可能与记分同时提交，在实际删除成员时重新核对积分、有效流水和房主。
+async function removeIdleMember(db: D1Database, roomId: number, target: number, actor: number): Promise<boolean> {
+  const [removed] = await db.batch([
+    db.prepare(`DELETE FROM room_users WHERE room_id = ?1 AND user_id = ?2 AND ROUND(score, 2) = 0
+                AND EXISTS (SELECT 1 FROM rooms WHERE id = ?1 AND status = 0 AND owner_id <> ?2
+                            AND (?2 = ?3 OR owner_id = ?3))
+                AND NOT EXISTS (SELECT 1 FROM transactions WHERE room_id = ?1 AND is_undone = 0
+                                AND (from_user_id = ?2 OR to_user_id = ?2))`).bind(roomId, target, actor),
+    db.prepare(`UPDATE rooms SET version = version + 1 WHERE id = ? AND status = 0
+                AND NOT EXISTS (SELECT 1 FROM room_users WHERE room_id = rooms.id AND user_id = ?)`).bind(roomId, target),
+    db.prepare(`DELETE FROM users WHERE id = ? AND is_guest = 1
+                AND NOT EXISTS (SELECT 1 FROM room_users WHERE user_id = users.id)
+                AND NOT EXISTS (SELECT 1 FROM transactions WHERE from_user_id = users.id OR to_user_id = users.id)`).bind(target)
+  ]);
+  return removed.meta.changes === 1;
+}
 
 // 9.3 普通成员主动退出房间（仅允许无有效流水且积分为 0 时退出）
 roomRoutes.post('/api/room/leave', async (c) => {
@@ -963,12 +915,11 @@ roomRoutes.post('/api/room/leave', async (c) => {
       return jsonErr(400, '您在本房已有有效记分记录，无法退出房间');
     }
 
-    await c.env.DB.batch([
-      c.env.DB.prepare('DELETE FROM room_users WHERE room_id = ? AND user_id = ?').bind(roomId, user.id),
-      c.env.DB.prepare('UPDATE rooms SET version = version + 1 WHERE id = ?').bind(roomId)
-    ]);
+    if (!await removeIdleMember(c.env.DB, roomId, user.id, user.id)) {
+      return jsonErr(409, '房间成员或记分记录已变更，请刷新后重试');
+    }
 
-    await broadcastRoomUpdate(roomId, c.env.DB, c.env.ROOM_DO);
+    await broadcastRoomUpdate(roomId, c.env.ROOM_DO);
     return jsonOk({ success: true });
   } catch (err) {
     return handleRouteError(err, '退出房间失败');
@@ -988,7 +939,7 @@ roomRoutes.post('/api/room/kick', async (c) => {
       return jsonErr(400, '缺少有效的房间或成员参数');
     }
 
-    const [room, targetMember, validTx, anyTx] = await Promise.all([
+    const [room, targetMember, validTx] = await Promise.all([
       c.env.DB.prepare('SELECT id, owner_id, status FROM rooms WHERE id = ?').bind(roomId).first<RoomRow>(),
       c.env.DB
         .prepare(
@@ -1003,10 +954,6 @@ roomRoutes.post('/api/room/kick', async (c) => {
         .prepare(
           'SELECT COUNT(1) as count FROM transactions WHERE room_id = ? AND is_undone = 0 AND (from_user_id = ? OR to_user_id = ?)'
         )
-        .bind(roomId, targetUserId, targetUserId)
-        .first<{ count: number }>(),
-      c.env.DB
-        .prepare('SELECT COUNT(1) as count FROM transactions WHERE room_id = ? AND (from_user_id = ? OR to_user_id = ?)')
         .bind(roomId, targetUserId, targetUserId)
         .first<{ count: number }>()
     ]);
@@ -1030,20 +977,10 @@ roomRoutes.post('/api/room/kick', async (c) => {
       return jsonErr(400, '该成员已有有效记分记录，不可移出');
     }
 
-    const statements: D1PreparedStatement[] = [
-      c.env.DB.prepare('DELETE FROM room_users WHERE room_id = ? AND user_id = ?').bind(roomId, targetUserId),
-      c.env.DB.prepare('UPDATE rooms SET version = version + 1 WHERE id = ?').bind(roomId)
-    ];
-
-    // 若是虚拟牌友且无任何历史流水引用，顺带清理其虚拟账号记录
-    if (targetMember.is_guest === 1 && (anyTx?.count || 0) === 0) {
-      statements.push(
-        c.env.DB.prepare('DELETE FROM users WHERE id = ? AND COALESCE(is_guest, 0) = 1').bind(targetUserId)
-      );
+    if (!await removeIdleMember(c.env.DB, roomId, targetUserId, user.id)) {
+      return jsonErr(409, '房间成员或记分记录已变更，请刷新后重试');
     }
-
-    await c.env.DB.batch(statements);
-    await broadcastRoomUpdate(roomId, c.env.DB, c.env.ROOM_DO);
+    await broadcastRoomUpdate(roomId, c.env.ROOM_DO);
 
     return jsonOk({ success: true });
   } catch (err) {
@@ -1105,7 +1042,7 @@ roomRoutes.post('/api/room/transfer-owner', async (c) => {
       return jsonErr(409, '房主状态已变更，请刷新重试');
     }
 
-    await broadcastRoomUpdate(roomId, c.env.DB, c.env.ROOM_DO);
+    await broadcastRoomUpdate(roomId, c.env.ROOM_DO);
     return jsonOk({ success: true, new_owner_id: targetUserId, new_owner_nickname: targetMember.nickname });
   } catch (err) {
     return handleRouteError(err, '转让房主失败');
@@ -1133,7 +1070,7 @@ roomRoutes.post('/api/room/broadcast-update', async (c) => {
     }
 
     await c.env.DB.prepare('UPDATE rooms SET version = version + 1 WHERE id = ?').bind(roomId).run();
-    await broadcastRoomUpdate(roomId, c.env.DB, c.env.ROOM_DO);
+    await broadcastRoomUpdate(roomId, c.env.ROOM_DO);
     return jsonOk({ status: 'ok' });
   } catch (err) {
     return handleRouteError(err, '同步广播失败');
@@ -1146,16 +1083,13 @@ roomRoutes.get('/api/room/ws', async (c) => {
   const roomId = parsePositiveInt(c.req.query('room_id'));
   const token = (c.req.query('token') || '').trim();
 
-  if (!roomId || !token || token === 'system_tea_vault') {
+  if (!roomId || !token) {
     return c.text('Missing or invalid room_id/token', 400);
   }
 
   let user: { id: number; status?: number } | null = null;
   try {
-    user = await c.env.DB
-      .prepare('SELECT id, status FROM users WHERE openid = ? AND id > 0 AND COALESCE(is_guest, 0) = 0')
-      .bind(token)
-      .first<{ id: number; status?: number }>();
+    user = await findSessionUser(c.env.DB, token);
   } catch {
     return c.text('Unauthorized', 401);
   }
@@ -1180,6 +1114,7 @@ roomRoutes.get('/api/room/ws', async (c) => {
   const stub = c.env.ROOM_DO.get(id);
 
   const wsUrl = new URL(c.req.raw.url);
+  wsUrl.searchParams.delete('token');
   wsUrl.searchParams.set('user_id', String(user.id));
   const newReq = new Request(wsUrl.toString(), c.req.raw);
 

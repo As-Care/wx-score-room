@@ -1,5 +1,6 @@
 import type { Bindings, RoomPlayerRow, RoomRow, TransactionRow } from '../types';
 import { roundScore } from '../utils/math';
+import { prepareBillCounts, prepareBillRows, formatBillPage, preparePlayerBillTotals } from './billPage';
 
 export interface RoomFullState {
   room: RoomRow;
@@ -80,36 +81,51 @@ export async function getSystemConfigs(db: D1Database): Promise<SystemConfigMap>
 /**
  * 级联删除房间及其流水、成员关系，以及仅属于该房间的虚拟游客账号
  */
-export async function deleteRoomCascade(db: D1Database, roomId: number): Promise<void> {
-  await db.batch([
-    db.prepare('DELETE FROM transactions WHERE room_id = ?').bind(roomId),
-    db.prepare('DELETE FROM room_users WHERE room_id = ?').bind(roomId),
-    db.prepare('DELETE FROM rooms WHERE id = ?').bind(roomId),
+export async function deleteRoomCascade(
+  db: D1Database,
+  roomId: number,
+  condition = '1',
+  bindings: Array<string | number> = []
+): Promise<boolean> {
+  // 在流水与成员仍完整时判断能否删房。D1 在本批事务结束时统一检查外键。
+  const roomGone = 'NOT EXISTS (SELECT 1 FROM rooms WHERE id = ?)';
+  const [, deleted] = await db.batch([
+    db.prepare('PRAGMA defer_foreign_keys = ON'),
+    db.prepare(`DELETE FROM rooms WHERE id = ? AND (${condition})`).bind(roomId, ...bindings),
+    db.prepare(`DELETE FROM transactions WHERE room_id = ? AND ${roomGone}`).bind(roomId, roomId),
+    db.prepare(`DELETE FROM room_users WHERE room_id = ? AND ${roomGone}`).bind(roomId, roomId),
     db
-      .prepare("DELETE FROM users WHERE COALESCE(is_guest, 0) = 1 AND openid LIKE ?")
-      .bind(`guest_r${roomId}_%`)
+      .prepare(`DELETE FROM users WHERE COALESCE(is_guest, 0) = 1 AND openid GLOB ? AND ${roomGone}
+                AND NOT EXISTS (SELECT 1 FROM room_users WHERE user_id = users.id)
+                AND NOT EXISTS (SELECT 1 FROM transactions WHERE from_user_id = users.id OR to_user_id = users.id)`)
+      .bind(`guest_r${roomId}_*`, roomId)
   ]);
+  return deleted.meta.changes === 1;
 }
+
+export const singleEmptyRoom = `status = 0
+  AND (SELECT COUNT(*) FROM room_users WHERE room_id = rooms.id) <= 1
+  AND NOT EXISTS (SELECT 1 FROM transactions WHERE room_id = rooms.id AND is_undone = 0)`;
+export const expiredSingleRoom = `${singleEmptyRoom} AND created_at < datetime('now', ?)`;
+const inactiveMultiRoom = `status = 0
+  AND (SELECT COUNT(*) FROM room_users WHERE room_id = rooms.id) > 1
+  AND datetime(COALESCE((SELECT MAX(created_at) FROM transactions WHERE room_id = rooms.id AND is_undone = 0),
+                        rooms.created_at)) < datetime('now', ?)`;
 
 /**
  * 统一拉取房间完整快照（供 poll 与 WebSocket 广播复用）
  */
-export async function fetchRoomFullState(db: D1Database, roomId: number): Promise<RoomFullState | null> {
-  const room = await db
-    .prepare('SELECT * FROM rooms WHERE id = ?')
-    .bind(roomId)
-    .first<RoomRow>();
+export function fetchRoomFullState(db: D1Database, roomId: number): Promise<RoomFullState | null> {
+  return fetchRoomState(db, roomId, false);
+}
 
-  if (!room) return null;
-
-  room.total_tea_money = roundScore(room.total_tea_money);
-  room.tea_money_per_tx = roundScore(room.tea_money_per_tx);
-  room.accumulated_tea_money = roundScore(room.accumulated_tea_money);
-
-  const [playersRes, txRes] = await Promise.all([
+export async function fetchRoomState(db: D1Database, roomId: number, paged: boolean) {
+  // 版本号、余额和流水必须来自同一事务，避免并发记分时读到跨版本的账单。
+  const [roomRes, playersRes, txRes, counts, totals] = await db.batch<Record<string, unknown>>([
+    db.prepare('SELECT * FROM rooms WHERE id = ?').bind(roomId),
     db
       .prepare(
-        `SELECT ru.user_id, u.nickname, u.avatar_url, ROUND(ru.score, 2) as score,
+        `SELECT ru.user_id, COALESCE(u.nickname, '玩家 #' || ru.user_id) as nickname, u.avatar_url, ROUND(ru.score, 2) as score,
                 COALESCE(u.is_guest, 0) as is_guest,
                 CASE WHEN EXISTS (
                   SELECT 1 FROM transactions t
@@ -118,68 +134,60 @@ export async function fetchRoomFullState(db: D1Database, roomId: number): Promis
                     AND (t.from_user_id = ru.user_id OR t.to_user_id = ru.user_id)
                 ) THEN 1 ELSE 0 END as has_tx
          FROM room_users ru
-         JOIN users u ON ru.user_id = u.id
+         LEFT JOIN users u ON ru.user_id = u.id
          WHERE ru.room_id = ?
          ORDER BY ru.joined_at ASC`
       )
-      .bind(roomId)
-      .all<RoomPlayerRow>(),
-    db
+      .bind(roomId),
+    paged ? prepareBillRows(db, roomId) : db
       .prepare(
-        `SELECT t.id, t.from_user_id, u1.nickname as from_nickname,
-                t.to_user_id, COALESCE(u2.nickname, '茶水金库') as to_nickname,
+        `SELECT t.id, t.from_user_id, COALESCE(u1.nickname, '玩家 #' || t.from_user_id) as from_nickname,
+                t.to_user_id, CASE WHEN t.to_user_id = 0 THEN '茶水金库'
+                  ELSE COALESCE(u2.nickname, '玩家 #' || t.to_user_id) END as to_nickname,
                 ROUND(t.amount, 2) as amount, ROUND(t.tea_deducted, 2) as tea_deducted,
                 t.is_undone, t.created_at
          FROM transactions t
-         JOIN users u1 ON t.from_user_id = u1.id
+         LEFT JOIN users u1 ON t.from_user_id = u1.id
          LEFT JOIN users u2 ON t.to_user_id = u2.id
          WHERE t.room_id = ?
-         ORDER BY t.id DESC`
+         ORDER BY t.created_at DESC, t.id DESC`
       )
-      .bind(roomId)
-      .all<TransactionRow>()
+      .bind(roomId),
+    ...(paged ? [prepareBillCounts(db, roomId), preparePlayerBillTotals(db, roomId)] : [])
   ]);
+
+  const room = roomRes.results[0] as unknown as RoomRow | undefined;
+  if (!room) return null;
+
+  room.total_tea_money = roundScore(room.total_tea_money);
+  room.tea_money_per_tx = roundScore(room.tea_money_per_tx);
+  room.accumulated_tea_money = roundScore(room.accumulated_tea_money);
 
   let teaProgress = 0;
   if (room.total_tea_money > 0) {
     teaProgress = Math.min(100, Math.floor((room.accumulated_tea_money / room.total_tea_money) * 100));
   }
 
+  const players = playersRes.results as unknown as RoomPlayerRow[];
+  const rows = txRes.results as unknown as TransactionRow[];
+  if (!paged) return { room, players, transactions: rows, teaProgress };
+  const stats = counts.results[0];
   return {
-    room,
-    players: playersRes.results || [],
-    transactions: txRes.results || [],
-    teaProgress
+    room, players, teaProgress,
+    ...formatBillPage(rows, Number(stats.valid_count)),
+    bill_stats: { ...stats, player_totals: totals.results }
   };
 }
 
 /**
  * 广播房间状态更新给所有在线玩家
  */
-export async function broadcastRoomUpdate(
-  roomId: number,
-  db: D1Database,
-  roomDoNamespace: DurableObjectNamespace
-): Promise<void> {
+export async function broadcastRoomUpdate(roomId: number, roomDoNamespace: DurableObjectNamespace): Promise<void> {
   try {
     if (!Number.isInteger(roomId) || roomId <= 0) return;
-
-    const state = await fetchRoomFullState(db, roomId);
-    if (!state) return;
-
-    const payload = {
-      type: 'update',
-      ...state
-    };
-
-    const id = roomDoNamespace.idFromName(String(roomId));
-    const stub = roomDoNamespace.get(id);
-    await stub.fetch(
-      new Request('https://do/broadcast', {
-        method: 'POST',
-        body: JSON.stringify(payload)
-      })
-    );
+    const stub = roomDoNamespace.get(roomDoNamespace.idFromName(String(roomId)));
+    const response = await stub.fetch(new Request(`https://do/broadcast?room_id=${roomId}`, { method: 'POST' }));
+    if (!response.ok) throw new Error(`广播房间更新失败 (${response.status})`);
   } catch (err) {
     console.error('[broadcastRoomUpdate] 实时广播通知失败:', err);
   }
@@ -194,35 +202,15 @@ export async function cleanupExpiredRooms(db: D1Database): Promise<{ deletedCoun
     const { singleExpireMinutes } = parseTimeoutMinutes(configs);
     const modifier = `-${singleExpireMinutes} minutes`;
 
-    const expiredRooms = await db
-      .prepare(
-        `SELECT id FROM rooms
-         WHERE status = 0
-           AND created_at < datetime('now', ?)
-           AND (SELECT COUNT(1) FROM room_users ru WHERE ru.room_id = rooms.id) <= 1`
-      )
-      .bind(modifier)
-      .all<{ id: number }>();
+    const expiredRooms = await db.prepare(`SELECT id, version FROM rooms WHERE ${expiredSingleRoom}`)
+      .bind(modifier).all<{ id: number; version: number }>();
 
-    const results = expiredRooms.results || [];
-    if (results.length === 0) {
-      return { deletedCount: 0, roomIds: [] };
+    const roomIds: number[] = [];
+    for (const room of expiredRooms.results) {
+      if (await deleteRoomCascade(db, room.id, `version = ? AND ${expiredSingleRoom}`, [room.version, modifier])) {
+        roomIds.push(room.id);
+      }
     }
-
-    const roomIds = results.map((r) => r.id);
-    const statements: D1PreparedStatement[] = [];
-    for (const roomId of roomIds) {
-      statements.push(
-        db.prepare('DELETE FROM transactions WHERE room_id = ?').bind(roomId),
-        db.prepare('DELETE FROM room_users WHERE room_id = ?').bind(roomId),
-        db.prepare('DELETE FROM rooms WHERE id = ?').bind(roomId),
-        db
-          .prepare("DELETE FROM users WHERE COALESCE(is_guest, 0) = 1 AND openid LIKE ?")
-          .bind(`guest_r${roomId}_%`)
-      );
-    }
-    await db.batch(statements);
-    console.log(`[Cleanup] 成功清理 ${roomIds.length} 个超时（>${singleExpireMinutes}分钟）单人无效房间`);
     return { deletedCount: roomIds.length, roomIds };
   } catch (err) {
     console.error('[Cleanup] 清理超时房间出错:', err);
@@ -246,36 +234,31 @@ export async function autoSettleInactiveRooms(
 
     const inactiveRooms = await db
       .prepare(
-        `SELECT id,
-                (SELECT COUNT(1) FROM transactions t WHERE t.room_id = rooms.id AND t.is_undone = 0) as valid_tx_count
-         FROM rooms
-         WHERE status = 0
-           AND (SELECT COUNT(1) FROM room_users ru WHERE ru.room_id = rooms.id) > 1
-           AND datetime(COALESCE(
-             (SELECT MAX(created_at) FROM transactions WHERE room_id = rooms.id AND is_undone = 0),
-             created_at
-           )) < datetime('now', ?)`
+        `SELECT id, version,
+                EXISTS (SELECT 1 FROM transactions WHERE room_id = rooms.id AND is_undone = 0) AS has_valid_tx
+         FROM rooms WHERE ${inactiveMultiRoom}`
       )
       .bind(modifier)
-      .all<{ id: number; valid_tx_count: number }>();
+      .all<{ id: number; version: number; has_valid_tx: number }>();
 
     const results = inactiveRooms.results || [];
     for (const r of results) {
-      if ((r.valid_tx_count || 0) === 0) {
-        await deleteRoomCascade(db, r.id);
-        console.log(`[Auto Cleanup] 已自动删除超时无流水的多人空房 ID: ${r.id}`);
+      if (!r.has_valid_tx) {
+        const noTransactions = 'NOT EXISTS (SELECT 1 FROM transactions WHERE room_id = rooms.id AND is_undone = 0)';
+        await deleteRoomCascade(db, r.id, `version = ? AND ${inactiveMultiRoom} AND ${noTransactions}`, [r.version, modifier]);
         continue;
       }
 
       const updateRes = await db
-        .prepare('UPDATE rooms SET status = 1, version = version + 1 WHERE id = ? AND status = 0')
-        .bind(r.id)
+        .prepare(`UPDATE rooms SET status = 1, version = version + 1
+                  WHERE id = ? AND version = ? AND ${inactiveMultiRoom}
+                  AND EXISTS (SELECT 1 FROM transactions WHERE room_id = rooms.id AND is_undone = 0)`)
+        .bind(r.id, r.version, modifier)
         .run();
 
       if (updateRes.meta.changes > 0 && roomDoNamespace) {
-        await broadcastRoomUpdate(r.id, db, roomDoNamespace);
+        await broadcastRoomUpdate(r.id, roomDoNamespace);
       }
-      console.log(`[Auto Settle] 已自动结算超时不活跃房间 ID: ${r.id}`);
     }
   } catch (err) {
     console.error('[Auto Settle] 自动结算出错:', err);

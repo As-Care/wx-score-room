@@ -9,8 +9,27 @@ const {
 const { calculateSettleSchemes } = require('../../utils/settle');
 const { uploadAvatarFile } = require('../../utils/upload');
 
+const BILL_PAGE_SIZE = 30;
 const WS_HEARTBEAT_INTERVAL = 45000; // 45s 心跳保活
 const DORMANCY_TIMEOUT_MS = 300000;  // 5 分钟无活动自动休眠
+const pendingScores = new Map();
+
+function readPendingScore(key) {
+  try {
+    const entry = wx.getStorageSync(key) || null;
+    if (entry) pendingScores.set(key, entry);
+    else pendingScores.delete(key);
+    return entry;
+  } catch (err) {
+    // 读取暂时失败时仍可重发已知的原请求。undefined 表示无法确认有无旧请求。
+    return pendingScores.get(key);
+  }
+}
+
+function newScoreRequestId() {
+  const random = Array.from({ length: 4 }, () => Math.floor(Math.random() * 0x100000000).toString(36));
+  return [Date.now().toString(36), ...random].join('-');
+}
 
 Page({
   data: {
@@ -22,7 +41,6 @@ Page({
     isOwner: false,
     roomInfo: {},
     players: [],
-    transactions: [],
     localVersion: 0,
 
     // UI 显示控制
@@ -52,6 +70,9 @@ Page({
     filterPlayerSummary: null,
     perspectiveUserId: 0,
     displayTransactions: [],
+    billHasMore: false,
+    billLoading: false,
+    billLoadError: false,
 
     // 茶水参数设置输入
     inputTotalTea: '',
@@ -71,6 +92,7 @@ Page({
     proxyRecipientId: null,
     proxyRecipientName: '',
     inputScore: '',
+    pendingScoreText: '',
     deductTeaChecked: true,
     previewTeaDeducted: 0,
     previewActualReceive: 0,
@@ -80,7 +102,6 @@ Page({
     mvpPlayer: null,
     myUserId: 0,
     isRefreshing: false,
-    personalTransactions: [],
     hasViewedSettle: false,
 
     // 个人信息编辑数据
@@ -135,6 +156,7 @@ Page({
     }
     app.applySystemTheme(theme);
     this.isPageVisible = true;
+    this._refreshPendingScore();
     this.pollRoomData();
     this.startDurationTimer();
     if (this.data.roomStatus !== 1) {
@@ -152,6 +174,8 @@ Page({
 
   onUnload: function () {
     this.isPageVisible = false;
+    this._unloaded = true;
+    this._billRequest = null;
     this.stopDurationTimer();
     this.clearDormancyTimer();
     this.closeWebSocket();
@@ -168,8 +192,7 @@ Page({
     this.stopDurationTimer();
     this.durationTimer = setInterval(() => {
       if (this.data.roomInfo && this.data.roomInfo.created_at && this.data.roomStatus !== 1) {
-        const stats = this._computeDurationStats(this.data.roomInfo, this.data.transactions);
-        this.setData({ matchDurationText: stats.matchDurationText });
+        this.setData({ matchDurationText: this._matchDuration(this.data.roomInfo) });
       }
     }, 60000);
   },
@@ -181,83 +204,135 @@ Page({
     }
   },
 
-  _computeDurationStats: function (room, transactions) {
-    const validTxs = (transactions || []).filter((t) => t.is_undone !== 1);
-    const validTxCount = validTxs.length;
-    const startMs = parseUtcTimestamp(room && room.created_at);
-    if (!startMs) {
-      return { validTxCount, matchDurationText: '' };
+  _matchDuration: function (room, lastValidAt) {
+    const start = parseUtcTimestamp(room.created_at);
+    if (!start) return '';
+    const end = room.status === 1 ? Math.max(start, parseUtcTimestamp(lastValidAt) || start) : Date.now();
+    return formatDurationText(start, end);
+  },
+
+  _billView: function (tab, filterId, players, myId, stats) {
+    if (tab === 'player' && !players.some(p => p.user_id === filterId)) {
+      const first = players.find(p => p.user_id !== myId) || players[0];
+      filterId = first ? first.user_id : 0;
     }
-    let endMs = Date.now();
-    if (room.status === 1) {
-      if (validTxs.length > 0) {
-        const latestTxMs = parseUtcTimestamp(validTxs[0].raw_created_at || validTxs[0].created_at);
-        endMs = latestTxMs && latestTxMs >= startMs ? latestTxMs : startMs;
-      } else {
-        endMs = startMs;
-      }
-    }
+    const player = tab === 'player' && players.find(p => p.user_id === filterId);
+    const totals = player && stats && stats.player_totals.find(p => p.user_id === filterId);
     return {
-      validTxCount,
-      matchDurationText: formatDurationText(startMs, endMs)
+      filterPlayerId: filterId,
+      filterPlayerSummary: player ? {
+        count: 0, income: 0, expense: 0, net: 0, ...totals, nickname: player.nickname
+      } : null,
+      perspectiveUserId: tab === 'player' ? filterId : myId
     };
   },
 
-  _computeBillViewState: function (activeTab, filterPlayerId, players, transactions, myId) {
-    const allTxs = transactions || [];
-    const personalTxs = allTxs.filter((t) => t.from_user_id === myId || t.to_user_id === myId);
+  // 旧版服务端只支持全量快照；保留原始数据供本地分页，渲染层只接收当前列表。
+  _legacyBillSnapshot: function (payload) {
+    const sorted = [...(payload.transactions || [])].sort((a, b) => {
+      const at = a.raw_created_at || a.created_at || '';
+      const bt = b.raw_created_at || b.created_at || '';
+      return at === bt ? b.id - a.id : (at < bt ? 1 : -1);
+    });
+    const rows = formatTransactionsList(sorted);
+    const valid = rows.filter(t => t.is_undone !== 1);
+    const playerTotals = (payload.players || []).map(p => {
+      const related = valid.filter(t => t.from_user_id === p.user_id || t.to_user_id === p.user_id);
+      const income = sanitizeScore(related.reduce((sum, t) => sum + (t.to_user_id === p.user_id ? t.amount - t.tea_deducted : 0), 0));
+      const expense = sanitizeScore(related.reduce((sum, t) => sum + (t.from_user_id === p.user_id ? t.amount : 0), 0));
+      return { user_id: p.user_id, count: related.length, income, expense, net: sanitizeScore(income - expense) };
+    });
+    return {
+      version: payload.room.version, legacyRows: rows,
+      stats: { total_count: rows.length, valid_count: valid.length, last_valid_at: valid[0]?.raw_created_at, player_totals: playerTotals }
+    };
+  },
 
-    let resolvedFilterId = filterPlayerId;
-    if (activeTab === 'player') {
-      const exists = (players || []).some((p) => p.user_id === resolvedFilterId);
-      if (!exists) {
-        const firstOther = (players || []).find((p) => p.user_id !== myId);
-        resolvedFilterId = firstOther ? firstOther.user_id : (players && players[0] ? players[0].user_id : 0);
+  _billScope: function () {
+    if (this.data.activeBillTab === 'personal') return this.data.myUserId;
+    if (this.data.activeBillTab === 'player') return this.data.filterPlayerId;
+    return 0;
+  },
+
+  _readBillPage: function (snapshot, scope, cursor) {
+    if (snapshot.legacyRows) {
+      const filtered = scope ? snapshot.legacyRows.filter(t => t.from_user_id === scope || t.to_user_id === scope) : snapshot.legacyRows;
+      const start = Number(cursor) || 0;
+      const end = start + BILL_PAGE_SIZE;
+      return { rows: filtered.slice(start, end), cursor: end < filtered.length ? String(end) : null, version: snapshot.version };
+    }
+    if (!scope && !cursor) return snapshot.head;
+    let url = `/api/room/transactions?room_id=${this.data.roomId}`;
+    if (scope) url += `&user_id=${scope}`;
+    if (cursor) url += `&cursor=${encodeURIComponent(cursor)}`;
+    return app.request({ url, silent: true }).then(res => ({
+      rows: formatTransactionsList(res.transactions), cursor: res.bill_page.next_cursor, version: res.version
+    }));
+  },
+
+  // 连续新增时保留已经翻过的历史；撤销会改变后续的有效局号，必须重读可见页。
+  _mergeBillHead: function (previous, snapshot, head) {
+    if (!previous || previous.pages < 2 || previous.snapshot.legacyRows || snapshot.legacyRows) return null;
+    const old = previous.snapshot;
+    const added = snapshot.stats.total_count - old.stats.total_count;
+    if (added < 0 || snapshot.stats.valid_count - old.stats.valid_count !== added ||
+        snapshot.names !== old.names || !old.head.rows.length ||
+        snapshot.head.rows.findIndex(t => t.id === old.head.rows[0].id) !== added) return null;
+    const overlap = head.rows.findIndex(t => t.id === previous.rows[0]?.id);
+    if (overlap < 0 || !head.rows.slice(overlap).every((t, i) => t.id === previous.rows[i]?.id)) return null;
+    return { ...previous, snapshot, rows: head.rows.slice(0, overlap).concat(previous.rows) };
+  },
+
+  _loadBillWindow: async function () {
+    const snapshot = this._billSnapshot;
+    if (!snapshot || this._unloaded) return;
+    const scope = this._billScope();
+    const previous = this._billWindow?.scope === scope ? this._billWindow : null;
+    const request = {};
+    this._billRequest = request;
+    this.setData({ billLoading: true, billLoadError: false });
+    let window = previous?.snapshot.version === snapshot.version ? previous : null;
+    try {
+      while (!window || (window.pages < this._billPageTarget && window.cursor)) {
+        const result = this._readBillPage(snapshot, scope, window?.cursor);
+        const page = result && typeof result.then === 'function' ? await result : result;
+        if (this._billRequest !== request) return;
+        if (page.version !== snapshot.version) {
+          await this.pollRoomData();
+          if (this._billRequest !== request) return;
+          throw new Error('房间账单已更新');
+        }
+        if (!window) {
+          window = this._mergeBillHead(previous, snapshot, page) || {
+            scope, snapshot, rows: page.rows, cursor: page.cursor, pages: 1
+          };
+        } else {
+          window = { ...window, rows: window.rows.concat(page.rows), cursor: page.cursor, pages: window.pages + 1 };
+        }
+        this._billWindow = window;
+        this.setData({ displayTransactions: window.rows, billHasMore: !!window.cursor });
+      }
+    } catch (err) {
+      if (this._billRequest === request && !this.handleRoomAccessLost(err)) this.setData({ billLoadError: true });
+    } finally {
+      if (this._billRequest === request) {
+        this._billRequest = null;
+        this.setData({ billLoading: false });
       }
     }
+  },
 
-    let displayTransactions = allTxs;
-    let perspectiveUserId = myId;
-    let filterPlayerSummary = null;
-
-    if (activeTab === 'personal') {
-      displayTransactions = personalTxs;
-      perspectiveUserId = myId;
-    } else if (activeTab === 'player' && resolvedFilterId) {
-      displayTransactions = allTxs.filter(
-        (t) => t.from_user_id === resolvedFilterId || t.to_user_id === resolvedFilterId
-      );
-      perspectiveUserId = resolvedFilterId;
-      const targetPlayer = (players || []).find((p) => p.user_id === resolvedFilterId);
-      let validCount = 0;
-      let income = 0;
-      let expense = 0;
-      displayTransactions.forEach((t) => {
-        if (t.is_undone === 1) return;
-        validCount++;
-        if (t.from_user_id === resolvedFilterId) {
-          expense = sanitizeScore(expense + t.amount);
-        }
-        if (t.to_user_id === resolvedFilterId) {
-          income = sanitizeScore(income + sanitizeScore(t.amount - (t.tea_deducted || 0)));
-        }
-      });
-      filterPlayerSummary = {
-        nickname: targetPlayer ? targetPlayer.nickname : '未知玩家',
-        count: validCount,
-        income,
-        expense,
-        net: sanitizeScore(income - expense)
-      };
+  onLoadMoreBills: function () {
+    if (this.data.billLoading) return;
+    if (!this._billSnapshot) {
+      this.setData({ billLoading: true, billLoadError: false });
+      return this.pollRoomData();
     }
-
-    return {
-      personalTransactions: personalTxs,
-      filterPlayerId: resolvedFilterId,
-      filterPlayerSummary,
-      perspectiveUserId,
-      displayTransactions
-    };
+    if (!this.data.billLoadError) {
+      if (!this.data.billHasMore) return;
+      this._billPageTarget = (this._billWindow?.pages || 1) + 1;
+    }
+    return this._loadBillWindow();
   },
 
   handleRoomAccessLost: function (err) {
@@ -315,9 +390,9 @@ Page({
    * 统一房间快照应用方法（供 WebSocket 推送、pollRoomData、forceRefreshData 共用）
    * 彻底消除重复代码，并保证局数标 (R1/R2) 与在线状态的一致性
    */
-  applyRoomData: function (payload, extra = {}) {
+  applyRoomData: function (payload) {
     const room = payload.room;
-    if (!room) return;
+    if (!room || this._unloaded || room.version < this.data.localVersion) return;
 
     let progress = 0;
     if (room.total_tea_money > 0) {
@@ -375,35 +450,30 @@ Page({
       myPlayer && room.owner_id !== myId && room.status === 0 && myPlayer.has_tx === 0 && myPlayer.score === 0
     );
 
-    const formattedTransactions = formatTransactionsList(payload.transactions || []);
-    const durationStats = this._computeDurationStats(formattedRoom, formattedTransactions);
-    const billState = this._computeBillViewState(
-      this.data.activeBillTab,
-      this.data.filterPlayerId,
-      formattedPlayers,
-      formattedTransactions,
-      myId
-    );
-
+    const previousScope = this._billScope();
+    const previousVersion = this._billSnapshot?.version;
+    const snapshot = payload.bill_page ? {
+      version: room.version, stats: payload.bill_stats,
+      names: JSON.stringify(formattedPlayers.map(p => [p.user_id, p.nickname])),
+      head: { rows: formatTransactionsList(payload.transactions), cursor: payload.bill_page.next_cursor, version: room.version }
+    } : this._legacyBillSnapshot(payload);
+    this._billSnapshot = snapshot;
+    const billView = this._billView(this.data.activeBillTab, this.data.filterPlayerId, formattedPlayers, myId, snapshot.stats);
     const nextData = {
       roomInfo: formattedRoom,
       roomCode: room.room_code || this.data.roomCode,
       players: formattedPlayers,
       guestPlayers,
       myCanLeave,
-      transactions: formattedTransactions,
-      ...billState,
-      validTxCount: durationStats.validTxCount,
-      matchDurationText: durationStats.matchDurationText,
+      ...billView,
+      validTxCount: snapshot.stats.valid_count,
+      matchDurationText: this._matchDuration(formattedRoom, snapshot.stats.last_valid_at),
       localVersion: room.version,
       teaProgress: progress,
-      inputTotalTea: formattedRoom.total_tea_money || '',
-      inputPerTxTea: formattedRoom.tea_money_per_tx || '',
       myUserId: myId,
       isOwner: room.owner_id === myId,
       roomStatus: room.status,
-      isLoadingData: false,
-      ...extra
+      isLoadingData: false
     };
 
     // 仅当推送中显式包含在线名单时才覆盖，避免 HTTP poll 覆盖掉 WS 的实时在线状态
@@ -412,15 +482,27 @@ Page({
     }
 
     if (typeof payload.has_viewed_settle === 'number') {
-      nextData.hasViewedSettle = payload.has_viewed_settle === 1;
+      nextData.hasViewedSettle = this.data.hasViewedSettle || payload.has_viewed_settle === 1;
     }
 
     const viewedSettle =
       nextData.hasViewedSettle !== undefined ? nextData.hasViewedSettle : this.data.hasViewedSettle;
 
+    const scopeChanged = this.data.activeBillTab !== 'total' && previousScope !== billView.perspectiveUserId;
+    if (scopeChanged) {
+      this._billWindow = null;
+      nextData.displayTransactions = [];
+      nextData.billHasMore = false;
+    }
+    const scoreUserChanged = this.data.myUserId !== myId;
     this.setData(nextData, () => {
+      if (scoreUserChanged) this._refreshPendingScore();
       this.drawTrendChart();
     });
+    if (scopeChanged || !this._billPageTarget) this._billPageTarget = 1;
+    if (room.version !== previousVersion || scopeChanged || this.data.billLoadError) {
+      this._loadBillWindow();
+    }
 
     if (room.status === 1) {
       this.clearDormancyTimer();
@@ -445,7 +527,7 @@ Page({
 
     const apiProtocol = app.globalData.apiUrl.startsWith('https') ? 'wss' : 'ws';
     const domain = app.globalData.apiUrl.replace(/^https?:\/\//, '').replace(/\/$/, '');
-    const wsUrl = `${apiProtocol}://${domain}/api/room/ws?room_id=${this.data.roomId}&token=${encodeURIComponent(
+    const wsUrl = `${apiProtocol}://${domain}/api/room/ws?bill_paged=1&room_id=${this.data.roomId}&token=${encodeURIComponent(
       app.globalData.token || ''
     )}`;
 
@@ -470,6 +552,12 @@ Page({
       });
       this.startHeartbeat();
       this.startDormancyTimer();
+      // 如入房请求仍在途，等它应用版本后再补拉握手期间错过的更新。
+      if (this._pollPromise) {
+        this._pollPromise.then(() => { if (this.socketTask === socketTask) this.pollRoomData(); });
+      } else {
+        this.pollRoomData();
+      }
     });
 
     socketTask.onMessage((res) => {
@@ -602,15 +690,16 @@ Page({
   pollRoomData: function () {
     if (!this.data.roomId) return;
 
-    app.request({
-      url: `/api/room/poll?room_id=${this.data.roomId}&local_version=${this.data.localVersion}`,
+    if (this._pollPromise) return this._pollPromise;
+    this._pollPromise = app.request({
+      url: `/api/room/poll?bill_paged=1&room_id=${this.data.roomId}&local_version=${this.data.localVersion}`,
       method: 'GET',
       silent: true
     }).then((res) => {
       if (res.has_update) {
         this.applyRoomData(res);
       } else {
-        const hasViewed = res.has_viewed_settle === 1;
+        const hasViewed = this.data.hasViewedSettle || res.has_viewed_settle === 1;
         this.setData({
           hasViewedSettle: hasViewed,
           isLoadingData: false
@@ -624,9 +713,11 @@ Page({
       }
     }).catch((err) => {
       console.error('房间数据同步失败', err);
+      if (!this._billSnapshot) this.setData({ billLoading: false, billLoadError: true });
       this.setData({ isLoadingData: false });
       this.handleRoomAccessLost(err);
-    });
+    }).finally(() => { this._pollPromise = null; });
+    return this._pollPromise;
   },
 
   // 手动强制同步刷新分数（支持按钮点击与页面下拉刷新）
@@ -642,24 +733,23 @@ Page({
     }
     this.setData({ isRefreshing: true });
 
-    app.request({
-      url: `/api/room/poll?room_id=${this.data.roomId}&local_version=-1`,
+    return app.request({
+      url: `/api/room/poll?bill_paged=1&room_id=${this.data.roomId}&local_version=-1`,
       method: 'GET',
       silent: true
     }).then((res) => {
       if (res.room) {
-        this.applyRoomData(res, { isRefreshing: false });
-      } else {
-        this.setData({ isRefreshing: false, isLoadingData: false });
+        this.applyRoomData(res);
       }
       wx.showToast({ title: '分数已同步', icon: 'success', duration: 800 });
     }).catch((err) => {
-      this.setData({ isRefreshing: false, isLoadingData: false });
       console.error('手动刷新分数失败', err);
+      if (!this._billSnapshot) this.setData({ billLoading: false, billLoadError: true });
       if (!this.handleRoomAccessLost(err)) {
         wx.showToast({ title: (err && err.message) || '刷新失败', icon: 'none' });
       }
     }).finally(() => {
+      this.setData({ isRefreshing: false, isLoadingData: false });
       if (isPullDown) {
         wx.stopPullDownRefresh();
       }
@@ -691,35 +781,22 @@ Page({
     });
   },
 
+  _selectBillView: function (tab, filterId) {
+    const billView = this._billView(tab, filterId, this.data.players, this.data.myUserId, this._billSnapshot?.stats);
+    if (this.data.activeBillTab === tab && this.data.filterPlayerId === billView.filterPlayerId) return;
+    this._billWindow = null;
+    this._billPageTarget = 1;
+    this.setData({ activeBillTab: tab, ...billView, displayTransactions: [], billHasMore: false, billLoadError: false });
+    return this._loadBillWindow();
+  },
+
   switchBillTab: function (e) {
-    const tab = e.currentTarget.dataset.tab;
-    const billState = this._computeBillViewState(
-      tab,
-      this.data.filterPlayerId,
-      this.data.players,
-      this.data.transactions,
-      this.data.myUserId
-    );
-    this.setData({
-      activeBillTab: tab,
-      ...billState
-    });
+    return this._selectBillView(e.currentTarget.dataset.tab, this.data.filterPlayerId);
   },
 
   onSelectFilterPlayer: function (e) {
-    const playerId = parseInt(e.currentTarget.dataset.id, 10);
-    if (!playerId) return;
-    const billState = this._computeBillViewState(
-      'player',
-      playerId,
-      this.data.players,
-      this.data.transactions,
-      this.data.myUserId
-    );
-    this.setData({
-      activeBillTab: 'player',
-      ...billState
-    });
+    const id = Number(e.currentTarget.dataset.id);
+    if (id) return this._selectBillView('player', id);
   },
 
   onCloseSettleReport: function () {
@@ -916,7 +993,7 @@ Page({
       return;
     }
 
-    const hasValidTx = this.data.transactions.some((t) => t.is_undone !== 1);
+    const hasValidTx = this.data.validTxCount > 0;
     if (!hasValidTx) {
       wx.showModal({
         title: '结算提示',
@@ -943,12 +1020,7 @@ Page({
           loading: true,
           loadingTitle: '正在结算...'
         }).then(() => {
-          this.setData({
-            roomStatus: 1,
-            'roomInfo.status': 1
-          });
-          this.closeWebSocket();
-          this.showSettleReportPage(this.data.players);
+          if (this.data.roomStatus !== 1) return this.pollRoomData();
         }).catch(() => {}).finally(() => {
           this._submitting = false;
         });
@@ -1222,6 +1294,10 @@ Page({
   },
 
   _openScoreModalForPlayer: function (clickedPlayer, preferredMode = 'pay_to_target') {
+    if (this._refreshPendingScore()) {
+      wx.showToast({ title: '请先重试上一笔记分', icon: 'none' });
+      return;
+    }
     const myId = this.data.myUserId;
     const isPureTea = clickedPlayer.user_id === myId;
     const room = this.data.roomInfo || {};
@@ -1420,24 +1496,68 @@ Page({
     this.updateScorePreview(this.data.inputScore, e.detail);
   },
 
+  _scoreStorageKey: function () {
+    const actorId = app.globalData.userInfo?.id;
+    if (!actorId || actorId !== this.data.myUserId || !this.data.roomId) return '';
+    return `pendingScore:${actorId}:${this.data.roomId}`;
+  },
+
+  _refreshPendingScore: function () {
+    const key = this._scoreStorageKey();
+    const entry = key ? readPendingScore(key) : null;
+    if (entry !== undefined && (entry?.text || '') !== this.data.pendingScoreText) {
+      this.setData({ pendingScoreText: entry?.text || '' });
+    }
+    return entry;
+  },
+
+  retryPendingScore: function () {
+    if (this._submitting) return;
+    const entry = this._refreshPendingScore();
+    if (entry === undefined) {
+      wx.showToast({ title: '读取记账记录失败，请重试', icon: 'none' });
+    }
+    if (entry) return this._sendScoreEntry(this._scoreStorageKey(), entry, true);
+  },
+
   submitScore: function () {
     if (this._submitting) return;
+    const key = this._scoreStorageKey();
+    if (!key) {
+      wx.showToast({ title: '登录信息已失效，请重新登录', icon: 'none' });
+      return;
+    }
     const amount = sanitizeScore(this.data.inputScore);
     if (amount <= 0) {
       wx.showToast({ title: '请输入正确的正数分值', icon: 'none' });
       return;
     }
-
-    const myId = this.data.myUserId;
-    if (!myId) {
-      wx.showToast({ title: '登录信息已失效，请重新登录', icon: 'none' });
+    const fromId = this.data.selectedPayerId || this.data.myUserId;
+    const recipientId = this.data.scoreMode === 'guest_pay_out'
+      ? this.data.proxyRecipientId : this.data.selectedPlayer?.user_id;
+    const toId = this.data.isPureTea ? 0 : recipientId;
+    if (toId == null) {
+      wx.showToast({ title: '请选择得分玩家', icon: 'none' });
+      return;
+    }
+    const deductTea = toId !== 0 && this.data.deductTeaChecked;
+    const pending = this._refreshPendingScore();
+    if (pending === undefined) {
+      wx.showToast({ title: '读取记账记录失败，请重试', icon: 'none' });
+      return;
+    }
+    if (pending) {
+      const previous = pending.body;
+      if (previous.from_user_id === fromId && previous.to_user_id === toId &&
+          previous.amount === amount && previous.deduct_tea === deductTea) {
+        return this._sendScoreEntry(key, pending, true);
+      }
+      this.onCloseScorePopup();
+      wx.showToast({ title: '请先重试上一笔记分', icon: 'none' });
       return;
     }
 
-    const fromUserId = this.data.selectedPayerId || myId;
-    const isGuestPayTea = this.data.scoreMode === 'guest_pay_out' && this.data.proxyRecipientId === 0;
-
-    if (this.data.isPureTea || isGuestPayTea) {
+    if (toId === 0) {
       const room = this.data.roomInfo;
       if (room.total_tea_money <= 0) {
         wx.showToast({ title: '本房间未设置茶水规则，无需缴纳', icon: 'none' });
@@ -1447,56 +1567,72 @@ Page({
         wx.showToast({ title: '本房间茶水费已收满，无需缴纳', icon: 'none' });
         return;
       }
-
-      this._submitting = true;
-      app.request({
-        url: '/api/room/score',
-        method: 'POST',
-        data: {
-          room_id: this.data.roomId,
-          from_user_id: fromUserId,
-          to_user_id: 0,
-          amount,
-          deduct_tea: false
-        },
-        loading: true,
-        loadingTitle: '正在缴纳茶水...'
-      }).then(() => {
-        this.setData({ showScoreModal: false, scoreFieldFocus: false, keyboardHeight: 0 });
-      }).catch(() => {}).finally(() => {
-        this._submitting = false;
-      });
-      return;
     }
 
-    const toUserId =
-      this.data.scoreMode === 'guest_pay_out'
-        ? this.data.proxyRecipientId
-        : this.data.selectedPlayer.user_id;
-
-    if (!toUserId) {
-      wx.showToast({ title: '请选择得分玩家', icon: 'none' });
+    const playerName = id => this.data.players.find(p => p.user_id === id)?.nickname || `玩家 ${id}`;
+    const from = fromId === this.data.myUserId ? '我' : playerName(fromId);
+    const to = toId === 0 ? '茶水金库' : playerName(toId);
+    const entry = {
+      body: {
+        request_id: newScoreRequestId(),
+        room_id: this.data.roomId,
+        from_user_id: fromId,
+        to_user_id: toId,
+        amount,
+        deduct_tea: deductTea
+      },
+      text: `${from} → ${to}，${amount} 分`
+    };
+    try {
+      wx.setStorageSync(key, entry);
+      pendingScores.set(key, entry);
+    } catch (err) {
+      wx.showToast({ title: '无法保存本次记账，请重试', icon: 'none' });
       return;
     }
+    return this._sendScoreEntry(key, entry, false);
+  },
 
+  _sendScoreEntry: function (key, entry, isRetry) {
     this._submitting = true;
-    app.request({
+    const loadingTitle = entry.body.to_user_id === 0 ? '正在缴纳茶水...' : '正在记账...';
+    return app.request({
       url: '/api/room/score',
       method: 'POST',
-      data: {
-        room_id: this.data.roomId,
-        from_user_id: fromUserId,
-        to_user_id: toUserId,
-        amount,
-        deduct_tea: this.data.deductTeaChecked
-      },
+      data: entry.body,
       loading: true,
-      loadingTitle: '正在记账...'
+      loadingTitle: isRetry ? '正在确认上一笔...' : loadingTitle
     }).then(() => {
-      this.setData({ showScoreModal: false, scoreFieldFocus: false, keyboardHeight: 0 });
-    }).catch(() => {}).finally(() => {
+      this._clearScoreEntry(key, entry);
+      if (!this._unloaded && key === this._scoreStorageKey()) {
+        this.onCloseScorePopup();
+        if (isRetry) {
+          wx.showToast({ title: '已确认这笔记分', icon: 'success' });
+          if (this.isPageVisible) this.pollRoomData();
+        }
+      }
+    }, err => {
+      // 登录过期、封禁、网络错误和服务端异常都无法判断之前那次提交是否已入账。
+      if (!err?.statusCode && [400, 403, 404, 409].includes(err?.code)) {
+        this._clearScoreEntry(key, entry);
+      } else if (!this._unloaded && key === this._scoreStorageKey()) {
+        this.onCloseScorePopup();
+      }
+    }).finally(() => {
       this._submitting = false;
+      if (!this._unloaded) this._refreshPendingScore();
     });
+  },
+
+  _clearScoreEntry: function (key, entry) {
+    // 离开的旧页面也可能收到回执，只清除它提交的那一笔。
+    if (readPendingScore(key)?.body.request_id !== entry.body.request_id) return;
+    try {
+      wx.removeStorageSync(key);
+      pendingScores.delete(key);
+    } catch (err) {
+      wx.showToast({ title: '本地记账记录清除失败', icon: 'none' });
+    }
   },
 
   onUndoTap: function (e) {
@@ -1611,8 +1747,40 @@ Page({
     this.updateScorePreview(val, this.data.deductTeaChecked);
   },
 
-  drawTrendChart: function () {
-    if (this.data.roomStatus !== 1 || !this.data.isTrendExpanded) return;
+  drawTrendChart: async function () {
+    const snapshot = this._billSnapshot;
+    if (!snapshot || this.data.roomStatus !== 1 || !this.data.isTrendExpanded) return;
+    if (this._chartBills?.version !== snapshot.version) {
+      if (this._chartLoading === snapshot.version) return;
+      this._chartLoading = snapshot.version;
+      try {
+        let rows = snapshot.stats.valid_count === 0 ? [] : snapshot.legacyRows;
+        if (!rows) {
+          rows = snapshot.head.rows.slice();
+          let cursor = snapshot.head.cursor;
+          while (cursor) {
+            const page = await this._readBillPage(snapshot, 0, cursor);
+            if (this._unloaded || !this.data.isTrendExpanded || snapshot.version !== this._billSnapshot.version) return;
+            if (page.version !== snapshot.version) {
+              await this.pollRoomData();
+              if (page.version !== this._billSnapshot.version) throw new Error('房间版本已变更');
+              return;
+            }
+            rows.push(...page.rows);
+            cursor = page.cursor;
+          }
+        }
+        this._chartBills = { version: snapshot.version, rows };
+      } catch (err) {
+        if (!this._unloaded && this.data.isTrendExpanded) {
+          this.setData({ isTrendExpanded: false });
+          wx.showToast({ title: '走势加载失败，请重试', icon: 'none' });
+        }
+        return;
+      } finally {
+        if (this._chartLoading === snapshot.version) this._chartLoading = null;
+      }
+    }
 
     const players = this.data.players || [];
     if (players.length === 0) return;
@@ -1649,7 +1817,7 @@ Page({
 
   getChartOption: function () {
     const players = this.data.players || [];
-    const transactions = this.data.transactions || [];
+    const transactions = this._chartBills?.rows || [];
     const validTxs = [...transactions].filter((t) => t.is_undone !== 1).reverse();
 
     const playerHistory = {};

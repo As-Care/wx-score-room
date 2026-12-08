@@ -28,7 +28,7 @@ export function calculateSettleSchemes(players, accumulatedTeaMoney, selectedTea
   });
 
   if ((selectedTeaRecipientId === null || selectedTeaRecipientId === undefined) && teaMoneyInt > 0) {
-    creditors.push({ name: '茶水金库', amount: teaMoneyInt });
+    creditors.push({ isTeaVault: true, amount: teaMoneyInt });
   }
 
   debtors.sort((a, b) => b.amount - a.amount);
@@ -52,11 +52,13 @@ export function calculateSettleSchemes(players, accumulatedTeaMoney, selectedTea
     }
 
     const amount = Math.min(debtor.amount, creditor.amount);
-    paths.push({
-      from: debtor.name,
-      to: creditor.name,
-      amount: amount / 100
-    });
+    if (!creditor.isTeaVault) {
+      paths.push({
+        from: debtor.name,
+        to: creditor.name,
+        amount: amount / 100
+      });
+    }
 
     debtor.amount -= amount;
     creditor.amount -= amount;
@@ -65,5 +67,5 @@ export function calculateSettleSchemes(players, accumulatedTeaMoney, selectedTea
     if (creditor.amount <= 0) cIdx++;
   }
 
-  return paths.filter((path) => path.to !== '茶水金库');
+  return paths;
 }

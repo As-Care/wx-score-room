@@ -26,11 +26,14 @@ Page({
 
   onLoad: function (options) {
     const theme = app.globalData.theme || 'light';
+    const cachedUser = app.globalData.userInfo;
     app.applySystemTheme(theme);
     this.setData({
       statusBarHeight: app.globalData.statusBarHeight,
       navBarHeight: app.globalData.navBarHeight,
-      theme
+      theme,
+      avatarUrl: cachedUser?.avatar_url || '',
+      nickname: cachedUser?.nickname || ''
     });
 
     this.initUserSession().then(() => {
@@ -49,9 +52,7 @@ Page({
       this._isFirstShow = false;
       return;
     }
-    if (app.globalData.token) {
-      this.refreshActiveRoom();
-    }
+    this.initUserSession();
   },
 
   onToggleTheme: function () {
@@ -61,31 +62,16 @@ Page({
 
   // 首页下拉刷新：实时同步进行中房间横幅与系统公告
   onPullDownRefresh: function () {
-    const tasks = [this.fetchSystemConfig()];
-    if (app.globalData.token) {
-      tasks.push(this.refreshActiveRoom());
-    }
-    Promise.all(tasks).finally(() => {
+    return Promise.all([this.fetchSystemConfig(), this.initUserSession()]).then(([, ready]) => {
+      if (!app._isHandlingAuthError) {
+        wx.showToast({
+          title: ready ? '已刷新' : '连接失败，请重试',
+          icon: ready ? 'success' : 'none'
+        });
+      }
+    }).finally(() => {
       wx.stopPullDownRefresh();
-      wx.showToast({ title: '已刷新', icon: 'success', duration: 800 });
     });
-  },
-
-  refreshActiveRoom: function () {
-    return app.request({
-      url: '/api/user/me',
-      method: 'GET',
-      silent: true
-    }).then((user) => {
-      if (!user) return;
-      app.globalData.userInfo = user;
-      wx.setStorageSync('userInfo', user);
-      this.setData({
-        avatarUrl: user.avatar_url || '',
-        nickname: user.nickname || '',
-        activeRoom: user.active_room || null
-      });
-    }).catch(() => {});
   },
 
   goToActiveRoom: function () {
@@ -159,64 +145,41 @@ Page({
   },
 
   initUserSession: function () {
-    return new Promise((resolve) => {
-      const cachedToken = app.globalData.token || wx.getStorageSync('token');
+    if (this._sessionPromise) return this._sessionPromise;
 
-      if (cachedToken) {
-        app.request({
-          url: '/api/user/me',
-          method: 'GET',
-          silent: true
-        }).then((user) => {
-          app.globalData.token = cachedToken;
-          app.globalData.userInfo = user;
-          wx.setStorageSync('userInfo', user);
+    const loadUser = app.globalData.token
+      ? app.request({ url: '/api/user/me', silent: true }).catch((err) => {
+          if (err.code === 401) return this.executeFreshLogin();
+          throw err;
+        })
+      : this.executeFreshLogin();
 
-          this.setData({
-            avatarUrl: user.avatar_url || '',
-            nickname: user.nickname || '',
-            activeRoom: user.active_room || null
-          });
-          resolve();
-        }).catch(() => {
-          app.clearSession();
-          this.executeFreshLogin().then(resolve);
-        });
-      } else {
-        this.executeFreshLogin().then(resolve);
-      }
+    this._sessionPromise = loadUser.then((user) => {
+      this._verifiedToken = app.globalData.token;
+      app.globalData.userInfo = user;
+      wx.setStorageSync('userInfo', user);
+      this.setData({
+        avatarUrl: user.avatar_url || '',
+        nickname: user.nickname || '',
+        activeRoom: user.active_room || null
+      });
+      return true;
+    }).catch(() => false).finally(() => {
+      this._sessionPromise = null;
     });
+    return this._sessionPromise;
   },
 
   executeFreshLogin: function () {
-    return new Promise((resolve) => {
-      app.login().then((user) => {
-        this.setData({
-          avatarUrl: user.avatar_url || '',
-          nickname: user.nickname || ''
-        });
-        resolve();
-      }).catch(() => {
-        // 仅在微信开发者工具本地开发版 (develop) 且无 token 时允许降级假账号，避免正式版/体验版异常时重复创建假用户
-        let isDevelop = false;
-        try {
-          const accountInfo = wx.getAccountInfoSync();
-          isDevelop = accountInfo?.miniProgram?.envVersion === 'develop';
-        } catch (e) {}
-
-        if (isDevelop && !app.globalData.token) {
-          const devToken = 'test_' + Math.random().toString(36).substring(2, 8);
-          app.login(devToken).then((user) => {
-            this.setData({
-              avatarUrl: user.avatar_url || '',
-              nickname: user.nickname || ''
-            });
-            resolve();
-          }).catch(() => resolve());
-        } else {
-          resolve();
-        }
-      });
+    return app.login().catch((err) => {
+      let isDevelop = false;
+      try {
+        isDevelop = wx.getAccountInfoSync()?.miniProgram?.envVersion === 'develop';
+      } catch (e) {}
+      if (isDevelop && !app.globalData.token && err.code !== 403) {
+        return app.login('test_' + Math.random().toString(36).substring(2, 8));
+      }
+      throw err;
     });
   },
 
@@ -259,7 +222,7 @@ Page({
   saveProfile: function () {
     if (this._submitting) return;
     setTimeout(() => {
-      if (!this.checkSessionReady() || this._submitting) return;
+      if (!this.checkSessionReady(() => this.saveProfile()) || this._submitting) return;
       const nickname = this.data.nickname ? this.data.nickname.trim() : '';
       const avatarUrl = this.data.avatarUrl;
 
@@ -300,7 +263,7 @@ Page({
       });
       return;
     }
-    if (!this.checkSessionReady()) return;
+    if (!this.checkSessionReady(() => this.onCreateRoom(forceNew))) return;
     if (!this.data.nickname.trim()) {
       wx.showToast({ title: '请先设置您的昵称', icon: 'none' });
       return;
@@ -353,7 +316,7 @@ Page({
   },
 
   showJoinPopup: function () {
-    if (!this.checkSessionReady()) return;
+    if (!this.checkSessionReady(() => this.showJoinPopup())) return;
     if (!this.data.nickname.trim()) {
       wx.showToast({ title: '请先设置您的昵称', icon: 'none' });
       return;
@@ -407,6 +370,7 @@ Page({
 
   executeJoinRoom: function (roomCode) {
     if (this._submitting) return;
+    if (!this.checkSessionReady(() => this.executeJoinRoom(roomCode))) return;
     if (app.globalData.maintenanceMode) {
       wx.showModal({
         title: '系统维护中',
@@ -438,7 +402,7 @@ Page({
   },
 
   onScanCode: function () {
-    if (!this.checkSessionReady()) return;
+    if (!this.checkSessionReady(() => this.onScanCode())) return;
     if (!this.data.nickname.trim()) {
       wx.showToast({ title: '请先设置您的昵称', icon: 'none' });
       return;
@@ -459,17 +423,25 @@ Page({
   },
 
   goToProfile: function () {
-    if (!this.checkSessionReady()) return;
+    if (!this.checkSessionReady(() => this.goToProfile())) return;
     wx.navigateTo({
       url: '/pages/profile/index'
     });
   },
 
-  checkSessionReady: function () {
-    if (!app.globalData.token) {
-      wx.showToast({ title: '正在建立连接，请稍后...', icon: 'none' });
-      return false;
-    }
-    return true;
+  checkSessionReady: function (onReady) {
+    if (app.globalData.token && this._verifiedToken === app.globalData.token) return true;
+    if (this._waitingForSession) return false;
+
+    this._waitingForSession = true;
+    this.initUserSession().then((ready) => {
+      this._waitingForSession = false;
+      if (ready) {
+        onReady();
+      } else if (!app._isHandlingAuthError) {
+        wx.showToast({ title: '连接失败，请重试', icon: 'none' });
+      }
+    });
+    return false;
   }
 });

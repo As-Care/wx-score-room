@@ -1,13 +1,21 @@
 -- 1. 用户表
 CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    openid TEXT UNIQUE NOT NULL,       -- 微信用户的唯一标识 (用作登录凭证)
+    openid TEXT UNIQUE NOT NULL,       -- 微信用户的唯一标识
     nickname TEXT NOT NULL,            -- 昵称
     avatar_url TEXT,                   -- 头像链接
     status INTEGER DEFAULT 1,          -- 账号状态 (0: 禁用, 1: 正常)
     is_guest INTEGER DEFAULT 0,        -- 是否为房内虚拟/游客牌友 (0: 真实微信用户, 1: 游客)
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
+
+-- 小程序会话，公开用户标识与登录凭证独立存储
+CREATE TABLE IF NOT EXISTS user_sessions (
+    token_hash TEXT PRIMARY KEY NOT NULL,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    expires_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_user_sessions_expiry ON user_sessions(expires_at);
 
 -- 2. 房间表
 CREATE TABLE IF NOT EXISTS rooms (
@@ -45,6 +53,9 @@ CREATE TABLE IF NOT EXISTS transactions (
     amount REAL NOT NULL,              -- 本次记分的原始额度
     tea_deducted REAL DEFAULT 0,       -- 本次交易实际扣除的茶水钱
     is_undone INTEGER DEFAULT 0,       -- 是否已撤销 (0: 正常, 1: 已撤销)
+    request_id TEXT,                   -- 小程序为同一笔记分及其重试共用的编号
+    request_actor_id INTEGER,          -- 实际提交记分的用户（可代虚拟牌友记分）
+    request_payload TEXT,              -- 归一化的原始请求，用于识别编号冲突
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (room_id) REFERENCES rooms(id),
     FOREIGN KEY (from_user_id) REFERENCES users(id),
@@ -61,6 +72,8 @@ CREATE TABLE IF NOT EXISTS system_configs (
 CREATE INDEX IF NOT EXISTS idx_rooms_owner_status ON rooms(owner_id, status);
 CREATE INDEX IF NOT EXISTS idx_rooms_status_created ON rooms(status, created_at);
 CREATE INDEX IF NOT EXISTS idx_tx_room_undone ON transactions(room_id, is_undone);
+CREATE INDEX IF NOT EXISTS idx_tx_room_created_id ON transactions(room_id, created_at DESC, id DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_tx_score_request ON transactions(room_id, request_actor_id, request_id) WHERE request_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_room_users_user_score ON room_users(user_id, score);
 CREATE INDEX IF NOT EXISTS idx_transactions_from ON transactions(from_user_id);
 CREATE INDEX IF NOT EXISTS idx_transactions_to ON transactions(to_user_id);

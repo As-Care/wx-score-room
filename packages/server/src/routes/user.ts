@@ -8,7 +8,7 @@ import {
   parseTimeoutMinutes
 } from '../services/room';
 import type { AppEnv, UserRow } from '../types';
-import { authenticateUser, dbGetOrCreateUser, fetchOpenId } from '../utils/auth';
+import { authenticateUser, dbGetOrCreateUser, fetchOpenId, issueUserSession } from '../utils/auth';
 import { parsePositiveInt, roundScore } from '../utils/math';
 import { AppError, handleRouteError, jsonErr, jsonOk } from '../utils/response';
 
@@ -79,7 +79,7 @@ userRoutes.post('/api/user/login', async (c) => {
     const user = await dbGetOrCreateUser(c.env.DB, openid);
 
     return jsonOk({
-      token: openid,
+      token: await issueUserSession(c.env.DB, user.id),
       user
     });
   } catch (err) {
@@ -111,6 +111,7 @@ userRoutes.get('/api/user/me', async (c) => {
            AND NOT (
              r.created_at < datetime('now', ?)
              AND (SELECT COUNT(1) FROM room_users ru3 WHERE ru3.room_id = r.id) <= 1
+             AND NOT EXISTS (SELECT 1 FROM transactions t WHERE t.room_id = r.id AND t.is_undone = 0)
            )
          ORDER BY r.id DESC
          LIMIT 1`
@@ -181,7 +182,7 @@ userRoutes.post('/api/user/update', async (c) => {
 userRoutes.post('/api/upload', async (c) => {
   try {
     await ensureSchema(c.env.DB);
-    const user = await authenticateUser(c.req.raw, c.env.DB);
+    await authenticateUser(c.req.raw, c.env.DB);
     const body = await c.req.parseBody();
     const file = body['file'];
 
@@ -202,8 +203,7 @@ userRoutes.post('/api/upload', async (c) => {
       ? file.name.split('.').pop()?.toLowerCase() || 'jpg'
       : 'jpg';
     const fileExt = ALLOWED_EXT.has(rawExt) ? rawExt : 'jpg';
-    const safeOpenId = user.openid.replace(/[^a-zA-Z0-9_-]/g, '_');
-    const key = `avatars/${safeOpenId}_${Date.now()}.${fileExt}`;
+    const key = `avatars/${crypto.randomUUID()}.${fileExt}`;
 
     await c.env.AVATARS.put(key, file.stream(), {
       httpMetadata: {
@@ -278,6 +278,7 @@ userRoutes.get('/api/user/history', async (c) => {
                   ROUND(r.accumulated_tea_money, 2) as accumulated_tea_money,
                   r.created_at,
                   r.status as room_status,
+                  EXISTS (SELECT 1 FROM transactions t WHERE t.room_id = r.id AND t.is_undone = 0) AS has_valid_tx,
                   CAST((strftime('%s', 'now') - strftime('%s', r.created_at)) / 60 AS INTEGER) as age_minutes,
                   (SELECT COUNT(1) FROM room_users ru_cnt WHERE ru_cnt.room_id = r.id) as player_count,
                   (SELECT group_concat(u2.nickname, '、')
@@ -346,7 +347,7 @@ userRoutes.get('/api/user/history', async (c) => {
 
     const historyWithExpire = (history.results || []).map((r: any) => {
       let expireMinutes: number | null = null;
-      if (r.room_status === 0 && (r.player_count || 0) <= 1) {
+      if (r.room_status === 0 && (r.player_count || 0) <= 1 && !r.has_valid_tx) {
         let age = r.age_minutes;
         if (typeof age !== 'number' || Number.isNaN(age)) {
           age = 0;
@@ -411,29 +412,36 @@ userRoutes.get('/api/user/friend-detail', async (c) => {
       return jsonErr(404, '未找到该战友信息');
     }
 
-    const [coRoomsRes, directRes] = await Promise.all([
+    const sharedRooms = `
+      FROM room_users ru_me
+      JOIN room_users ru_fr ON ru_me.room_id = ru_fr.room_id
+      JOIN rooms r ON ru_me.room_id = r.id
+      WHERE ru_me.user_id = ? AND ru_fr.user_id = ? AND r.status = 1
+        ${rangeSql}
+        AND EXISTS (SELECT 1 FROM transactions t WHERE t.room_id = r.id AND t.is_undone = 0)`;
+    // 两个不同的成员都在该房间，已满足有效对局的人数条件。
+    const [coRoomsRes, totalsRes, directRes] = await c.env.DB.batch([
       c.env.DB
         .prepare(
           `SELECT r.id as room_id, r.room_code, r.created_at, r.status as room_status,
                   ROUND(ru_me.score, 2) as my_score,
                   ROUND(ru_fr.score, 2) as friend_score,
-                  u_owner.nickname as owner_nickname,
+                  (SELECT nickname FROM users WHERE id = r.owner_id) AS owner_nickname,
                   (SELECT COUNT(1) FROM room_users ru_cnt WHERE ru_cnt.room_id = r.id) as player_count
-           FROM room_users ru_me
-           JOIN room_users ru_fr ON ru_me.room_id = ru_fr.room_id
-           JOIN rooms r ON ru_me.room_id = r.id
-           LEFT JOIN users u_owner ON r.owner_id = u_owner.id
-           WHERE ru_me.user_id = ?
-             AND ru_fr.user_id = ?
-             AND r.status = 1
-             ${rangeSql}
-             AND EXISTS (SELECT 1 FROM transactions t WHERE t.room_id = r.id AND t.is_undone = 0)
-             AND (SELECT COUNT(1) FROM room_users ru3 WHERE ru3.room_id = r.id) > 1
-           ORDER BY r.created_at DESC
+           ${sharedRooms}
+           ORDER BY r.created_at DESC, r.id DESC
            LIMIT 50`
         )
-        .bind(user.id, friendId, ...rangeBind)
-        .all<any>(),
+        .bind(user.id, friendId, ...rangeBind),
+      c.env.DB.prepare(
+        `SELECT COUNT(*) AS co_games,
+                COUNT(CASE WHEN ru_me.score > 0 THEN 1 END) AS my_wins,
+                COUNT(CASE WHEN ru_me.score < 0 THEN 1 END) AS my_losses,
+                COUNT(CASE WHEN ru_me.score > ru_fr.score THEN 1 END) AS my_beat_friend_count,
+                ROUND(COALESCE(SUM(ru_me.score), 0), 2) AS my_net_score,
+                ROUND(COALESCE(SUM(ru_fr.score), 0), 2) AS friend_net_score
+         ${sharedRooms}`
+      ).bind(user.id, friendId, ...rangeBind),
 
       c.env.DB
         .prepare(
@@ -448,7 +456,6 @@ userRoutes.get('/api/user/friend-detail', async (c) => {
              AND ((t.from_user_id = ? AND t.to_user_id = ?) OR (t.from_user_id = ? AND t.to_user_id = ?))`
         )
         .bind(user.id, friendId, friendId, user.id, ...rangeBind, user.id, friendId, friendId, user.id)
-        .first<{ direct_given: number; direct_received: number }>()
     ]);
 
     const rooms = (coRoomsRes.results || []).map((r: any) => ({
@@ -457,37 +464,20 @@ userRoutes.get('/api/user/friend-detail', async (c) => {
       friend_score: roundScore(r.friend_score)
     }));
 
-    let myWins = 0;
-    let myLosses = 0;
-    let myNetScore = 0;
-    let friendNetScore = 0;
-    let myBeatFriendCount = 0;
-
-    for (const r of rooms) {
-      if (r.my_score > 0) myWins++;
-      if (r.my_score < 0) myLosses++;
-      if (r.my_score > r.friend_score) myBeatFriendCount++;
-      myNetScore = roundScore(myNetScore + r.my_score);
-      friendNetScore = roundScore(friendNetScore + r.friend_score);
-    }
-
-    const coGames = rooms.length;
-    const myWinRate = coGames > 0 ? Math.round((myWins / coGames) * 100) : 0;
-    const directGiven = roundScore(directRes?.direct_given);
-    const directReceived = roundScore(directRes?.direct_received);
+    const totals = totalsRes.results[0];
+    const coGames = Number(totals.co_games);
+    const myWinRate = coGames > 0 ? Math.round(Number(totals.my_wins) * 100 / coGames) : 0;
+    const direct = directRes.results[0];
+    const directGiven = roundScore(direct.direct_given);
+    const directReceived = roundScore(direct.direct_received);
     const directNet = roundScore(directReceived - directGiven);
 
     return jsonOk({
       range,
       friend,
       summary: {
-        co_games: coGames,
-        my_wins: myWins,
-        my_losses: myLosses,
+        ...totals,
         my_win_rate: myWinRate,
-        my_net_score: myNetScore,
-        friend_net_score: friendNetScore,
-        my_beat_friend_count: myBeatFriendCount,
         direct_given: directGiven,
         direct_received: directReceived,
         direct_net: directNet

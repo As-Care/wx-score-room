@@ -5,6 +5,7 @@ const DEFAULT_ADMIN_USERNAME = 'admin';
 const DEFAULT_ADMIN_PASSWORD = 'admin123!';
 const DEFAULT_ADMIN_SECRET = 'wx-score-room-dev-admin-secret-change-in-prod';
 const ADMIN_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 天
+const USER_SESSION_TTL_SECONDS = 30 * 24 * 60 * 60;
 
 const encoder = new TextEncoder();
 
@@ -105,9 +106,31 @@ export async function authenticateAdmin(request: Request, env: Bindings): Promis
   }
 }
 
-/**
- * 小程序用户鉴权（禁止系统内置账号 id=0，禁止凭空自动注册未知 Token）
- */
+async function hashSessionToken(token: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', encoder.encode(token));
+  return base64UrlEncode(new Uint8Array(digest));
+}
+
+export async function issueUserSession(db: D1Database, userId: number): Promise<string> {
+  const token = base64UrlEncode(crypto.getRandomValues(new Uint8Array(32)));
+  const hash = await hashSessionToken(token);
+  await db.batch([
+    db.prepare('DELETE FROM user_sessions WHERE expires_at <= unixepoch()'),
+    db.prepare('INSERT INTO user_sessions (token_hash, user_id, expires_at) VALUES (?, ?, unixepoch() + ?)')
+      .bind(hash, userId, USER_SESSION_TTL_SECONDS)
+  ]);
+  return token;
+}
+
+export async function findSessionUser(db: D1Database, token: string): Promise<UserRow | null> {
+  if (!/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
+  return db.prepare(
+    `SELECT u.id, u.openid, u.nickname, u.avatar_url, u.created_at, u.status, COALESCE(u.is_guest, 0) AS is_guest
+     FROM user_sessions s JOIN users u ON u.id = s.user_id
+     WHERE s.token_hash = ? AND s.expires_at > unixepoch() AND u.id > 0 AND COALESCE(u.is_guest, 0) = 0`
+  ).bind(await hashSessionToken(token)).first<UserRow>();
+}
+
 export async function authenticateUser(request: Request, db: D1Database): Promise<UserRow> {
   const authHeader = request.headers.get('Authorization');
   if (!authHeader) {
@@ -115,16 +138,11 @@ export async function authenticateUser(request: Request, db: D1Database): Promis
   }
 
   const token = authHeader.replace(/^Bearer\s+/i, '').trim();
-  if (!token || token === 'system_tea_vault') {
+  if (!token) {
     throw new AppError(401, '授权凭证无效', 200);
   }
 
-  const user = await db
-    .prepare(
-      'SELECT id, openid, nickname, avatar_url, created_at, status, COALESCE(is_guest, 0) as is_guest FROM users WHERE openid = ? AND id > 0 AND COALESCE(is_guest, 0) = 0'
-    )
-    .bind(token)
-    .first<UserRow>();
+  const user = await findSessionUser(db, token);
 
   if (!user) {
     throw new AppError(401, '登录状态已失效，请重新登录', 200);

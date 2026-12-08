@@ -276,7 +276,7 @@
           </view>
         </view>
 
-        <view class="fd-section-title">📜 共同对局明细（点击查看账单）</view>
+        <view class="fd-section-title">📜 共同对局明细（{{friendDetailSummary.co_games > 50 ? '最近 50 局' : '点击查看账单'}}）</view>
         <scroll-view scroll-y="true" class="fd-rooms-scroll">
           <view
             class="fd-room-item flex-row align-center justify-between"
