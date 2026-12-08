@@ -99,7 +99,7 @@ roomRoutes.get('/api/room/qrcode', async (c) => {
 roomRoutes.post('/api/room/create', async (c) => {
   try {
     await ensureSchema(c.env.DB);
-    const user = await authenticateUser(c.req.raw, c.env.DB);
+    const user = await authenticateUser(c.req.raw, c.env);
     const body = await c.req.json().catch(() => ({} as Record<string, unknown>));
 
     const configs = await getSystemConfigs(c.env.DB);
@@ -247,7 +247,7 @@ roomRoutes.post('/api/room/create', async (c) => {
 roomRoutes.post('/api/room/join', async (c) => {
   try {
     await ensureSchema(c.env.DB);
-    const user = await authenticateUser(c.req.raw, c.env.DB);
+    const user = await authenticateUser(c.req.raw, c.env);
     const body = await c.req.json().catch(() => ({} as Record<string, unknown>));
 
     const configs = await getSystemConfigs(c.env.DB);
@@ -323,7 +323,7 @@ roomRoutes.post('/api/room/join', async (c) => {
 roomRoutes.post('/api/room/set-tea', async (c) => {
   try {
     await ensureSchema(c.env.DB);
-    const user = await authenticateUser(c.req.raw, c.env.DB);
+    const user = await authenticateUser(c.req.raw, c.env);
     const body = await c.req.json().catch(() => ({} as Record<string, unknown>));
 
     const roomId = parsePositiveInt(body.room_id);
@@ -382,7 +382,7 @@ roomRoutes.post('/api/room/set-tea', async (c) => {
 roomRoutes.post('/api/room/score', async (c) => {
   try {
     await ensureSchema(c.env.DB);
-    const user = await authenticateUser(c.req.raw, c.env.DB);
+    const user = await authenticateUser(c.req.raw, c.env);
     const body = await c.req.json().catch(() => ({} as Record<string, unknown>));
 
     const roomId = parsePositiveInt(body.room_id);
@@ -472,7 +472,7 @@ roomRoutes.post('/api/room/score', async (c) => {
 roomRoutes.post('/api/room/undo', async (c) => {
   try {
     await ensureSchema(c.env.DB);
-    const user = await authenticateUser(c.req.raw, c.env.DB);
+    const user = await authenticateUser(c.req.raw, c.env);
     const body = await c.req.json().catch(() => ({} as Record<string, unknown>));
 
     const roomId = parsePositiveInt(body.room_id);
@@ -527,7 +527,7 @@ roomRoutes.post('/api/room/undo', async (c) => {
 roomRoutes.get('/api/room/poll', async (c) => {
   try {
     await ensureSchema(c.env.DB);
-    const user = await authenticateUser(c.req.raw, c.env.DB);
+    const user = await authenticateUser(c.req.raw, c.env);
 
     const roomId = parsePositiveInt(c.req.query('room_id'));
     const localVersion = parseInt(c.req.query('local_version') || '0', 10) || 0;
@@ -581,7 +581,7 @@ roomRoutes.get('/api/room/poll', async (c) => {
 roomRoutes.get('/api/room/transactions', async (c) => {
   try {
     await ensureSchema(c.env.DB);
-    const user = await authenticateUser(c.req.raw, c.env.DB);
+    const user = await authenticateUser(c.req.raw, c.env);
     const roomId = parsePositiveInt(c.req.query('room_id'));
     if (!roomId) return jsonErr(400, '缺失房间ID');
     const rawCursor = c.req.query('cursor');
@@ -603,7 +603,7 @@ roomRoutes.get('/api/room/transactions', async (c) => {
 roomRoutes.post('/api/room/settle', async (c) => {
   try {
     await ensureSchema(c.env.DB);
-    const user = await authenticateUser(c.req.raw, c.env.DB);
+    const user = await authenticateUser(c.req.raw, c.env);
     const body = await c.req.json().catch(() => ({} as Record<string, unknown>));
     const roomId = parsePositiveInt(body.room_id);
 
@@ -669,7 +669,7 @@ roomRoutes.post('/api/room/settle', async (c) => {
 roomRoutes.post('/api/room/view-settle', async (c) => {
   try {
     await ensureSchema(c.env.DB);
-    const user = await authenticateUser(c.req.raw, c.env.DB);
+    const user = await authenticateUser(c.req.raw, c.env);
     const body = await c.req.json().catch(() => ({} as Record<string, unknown>));
     const roomId = parsePositiveInt(body.room_id);
 
@@ -692,7 +692,7 @@ roomRoutes.post('/api/room/view-settle', async (c) => {
 roomRoutes.post('/api/room/delete', async (c) => {
   try {
     await ensureSchema(c.env.DB);
-    const user = await authenticateUser(c.req.raw, c.env.DB);
+    const user = await authenticateUser(c.req.raw, c.env);
     const body = await c.req.json().catch(() => ({} as Record<string, unknown>));
     const roomId = parsePositiveInt(body.room_id);
 
@@ -727,7 +727,7 @@ roomRoutes.post('/api/room/delete', async (c) => {
 roomRoutes.post('/api/room/guest/add', async (c) => {
   try {
     await ensureSchema(c.env.DB);
-    const user = await authenticateUser(c.req.raw, c.env.DB);
+    const user = await authenticateUser(c.req.raw, c.env);
     const body = await c.req.json().catch(() => ({} as Record<string, unknown>));
     const roomId = parsePositiveInt(body.room_id);
     const nickname = typeof body.nickname === 'string' ? body.nickname.trim() : '';
@@ -797,7 +797,7 @@ roomRoutes.post('/api/room/guest/add', async (c) => {
 roomRoutes.post('/api/room/guest/rename', async (c) => {
   try {
     await ensureSchema(c.env.DB);
-    const user = await authenticateUser(c.req.raw, c.env.DB);
+    const user = await authenticateUser(c.req.raw, c.env);
     const body = await c.req.json().catch(() => ({} as Record<string, unknown>));
     const roomId = parsePositiveInt(body.room_id);
     const targetUserId = parsePositiveInt(body.target_user_id);
@@ -877,7 +877,7 @@ async function removeIdleMember(db: D1Database, roomId: number, target: number, 
 roomRoutes.post('/api/room/leave', async (c) => {
   try {
     await ensureSchema(c.env.DB);
-    const user = await authenticateUser(c.req.raw, c.env.DB);
+    const user = await authenticateUser(c.req.raw, c.env);
     const body = await c.req.json().catch(() => ({} as Record<string, unknown>));
     const roomId = parsePositiveInt(body.room_id);
 
@@ -930,7 +930,7 @@ roomRoutes.post('/api/room/leave', async (c) => {
 roomRoutes.post('/api/room/kick', async (c) => {
   try {
     await ensureSchema(c.env.DB);
-    const user = await authenticateUser(c.req.raw, c.env.DB);
+    const user = await authenticateUser(c.req.raw, c.env);
     const body = await c.req.json().catch(() => ({} as Record<string, unknown>));
     const roomId = parsePositiveInt(body.room_id);
     const targetUserId = parsePositiveInt(body.target_user_id);
@@ -992,7 +992,7 @@ roomRoutes.post('/api/room/kick', async (c) => {
 roomRoutes.post('/api/room/transfer-owner', async (c) => {
   try {
     await ensureSchema(c.env.DB);
-    const user = await authenticateUser(c.req.raw, c.env.DB);
+    const user = await authenticateUser(c.req.raw, c.env);
     const body = await c.req.json().catch(() => ({} as Record<string, unknown>));
     const roomId = parsePositiveInt(body.room_id);
     const targetUserId = parsePositiveInt(body.target_user_id);
@@ -1053,7 +1053,7 @@ roomRoutes.post('/api/room/transfer-owner', async (c) => {
 roomRoutes.post('/api/room/broadcast-update', async (c) => {
   try {
     await ensureSchema(c.env.DB);
-    const user = await authenticateUser(c.req.raw, c.env.DB);
+    const user = await authenticateUser(c.req.raw, c.env);
     const body = await c.req.json().catch(() => ({} as Record<string, unknown>));
     const roomId = parsePositiveInt(body.room_id);
 
@@ -1089,7 +1089,7 @@ roomRoutes.get('/api/room/ws', async (c) => {
 
   let user: { id: number; status?: number } | null = null;
   try {
-    user = await findSessionUser(c.env.DB, token);
+    user = await findSessionUser(c.req.raw, c.env, token);
   } catch {
     return c.text('Unauthorized', 401);
   }

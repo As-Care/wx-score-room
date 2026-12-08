@@ -75,7 +75,7 @@ userRoutes.post('/api/user/login', async (c) => {
       return jsonErr(400, '缺失微信Code');
     }
 
-    const openid = await fetchOpenId(code, c.env);
+    const openid = await fetchOpenId(code, c.env, c.req.raw);
     const user = await dbGetOrCreateUser(c.env.DB, openid);
 
     return jsonOk({
@@ -91,7 +91,7 @@ userRoutes.post('/api/user/login', async (c) => {
 userRoutes.get('/api/user/me', async (c) => {
   try {
     await ensureSchema(c.env.DB);
-    const user = await authenticateUser(c.req.raw, c.env.DB);
+    const user = await authenticateUser(c.req.raw, c.env);
 
     if (c.executionCtx?.waitUntil) {
       c.executionCtx.waitUntil(cleanupExpiredRooms(c.env.DB).catch((e) => console.error('被动清理过期房间失败', e)));
@@ -139,7 +139,7 @@ userRoutes.get('/api/user/me', async (c) => {
 userRoutes.post('/api/user/update', async (c) => {
   try {
     await ensureSchema(c.env.DB);
-    const user = await authenticateUser(c.req.raw, c.env.DB);
+    const user = await authenticateUser(c.req.raw, c.env);
     const body = await c.req.json().catch(() => ({} as Record<string, unknown>));
 
     const nickname = typeof body.nickname === 'string' ? body.nickname.trim() : '';
@@ -182,7 +182,7 @@ userRoutes.post('/api/user/update', async (c) => {
 userRoutes.post('/api/upload', async (c) => {
   try {
     await ensureSchema(c.env.DB);
-    await authenticateUser(c.req.raw, c.env.DB);
+    await authenticateUser(c.req.raw, c.env);
     const body = await c.req.parseBody();
     const file = body['file'];
 
@@ -249,7 +249,7 @@ userRoutes.get('/api/avatar/avatars/:filename', async (c) => {
 userRoutes.get('/api/user/history', async (c) => {
   try {
     await ensureSchema(c.env.DB);
-    const user = await authenticateUser(c.req.raw, c.env.DB);
+    const user = await authenticateUser(c.req.raw, c.env);
 
     if (c.executionCtx?.waitUntil) {
       c.executionCtx.waitUntil(cleanupExpiredRooms(c.env.DB).catch((e) => console.error('被动清理过期房间失败', e)));
@@ -392,7 +392,7 @@ userRoutes.get('/api/user/history', async (c) => {
 userRoutes.get('/api/user/friend-detail', async (c) => {
   try {
     await ensureSchema(c.env.DB);
-    const user = await authenticateUser(c.req.raw, c.env.DB);
+    const user = await authenticateUser(c.req.raw, c.env);
 
     const friendId = parsePositiveInt(c.req.query('friend_id'));
     if (!friendId || friendId === user.id) {

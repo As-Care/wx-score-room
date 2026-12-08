@@ -11,22 +11,30 @@ const { Miniflare } = serverRequire('miniflare');
 const { buildSync } = serverRequire('esbuild');
 let mf;
 let db;
+let workerOptions;
 const tokens = {};
+
+async function initializeDatabase(database) {
+  const schema = readFileSync(resolve(server, 'schema.sql'), 'utf8').split(';').filter(s => s.trim());
+  await database.batch(schema.map(sql => database.prepare(sql)));
+}
 
 before(async () => {
   const build = buildSync({ entryPoints: [resolve(server, 'src/index.ts')], bundle: true, format: 'esm', write: false });
-  mf = new Miniflare({
+  workerOptions = {
     modules: true, script: build.outputFiles[0].text, compatibilityDate: '2023-05-18',
     d1Databases: ['DB'], r2Buckets: ['AVATARS'], durableObjects: { ROOM_DO: 'RoomDO' },
     bindings: { WX_APPID: 'local-fixture', WX_SECRET: 'local-fixture' },
     outboundService(request) {
-      assert.equal(new URL(request.url).pathname, '/sns/jscode2session');
+      const url = new URL(request.url);
+      assert.equal(url.pathname, '/sns/jscode2session');
+      if (url.searchParams.get('js_code') !== 'fixture-code') return Response.json({ errcode: 40029 });
       return Response.json({ openid: 'player1' });
     }
-  });
+  };
+  mf = new Miniflare(workerOptions);
   db = await mf.getD1Database('DB');
-  const schema = readFileSync(resolve(server, 'schema.sql'), 'utf8').split(';').filter(s => s.trim());
-  await db.batch(schema.map(sql => db.prepare(sql)));
+  await initializeDatabase(db);
   for (const id of [1, 2, 3]) {
     const token = randomBytes(32).toString('base64url');
     tokens[id] = token;
@@ -40,11 +48,48 @@ before(async () => {
 
 after(async () => { if (mf) await mf.dispose(); });
 
-test('旧账号登录后使用独立会话，上传头像使用随机文件名', async () => {
-  const res = await mf.dispatchFetch('http://local.test/api/user/login', {
-    method: 'POST', body: JSON.stringify({ code: 'fixture-code' })
+async function loginAt(worker, origin, code) {
+  const res = await worker.dispatchFetch(origin + '/api/user/login', {
+    method: 'POST', body: JSON.stringify({ code })
   });
-  const { data } = await res.json();
+  return res.json();
+}
+
+test('默认拒绝测试登录，微信校验失败也不会签发会话', async () => {
+  const before = await db.prepare('SELECT COUNT(*) AS n FROM user_sessions').first('n');
+  for (const code of ['test_fixture', 'the code is a mock one', 'invalid-fixture']) {
+    const result = await loginAt(mf, 'http://localhost', code);
+    assert.equal(result.code, 400);
+    assert.equal(result.data, null);
+  }
+  assert.equal(await db.prepare('SELECT COUNT(*) AS n FROM user_sessions').first('n'), before);
+});
+
+test('显式开启本地联调时仅回环地址可使用测试账号，其他地址拒绝其会话', async () => {
+  const local = new Miniflare({ ...workerOptions, bindings: { ALLOW_LOCAL_MOCK_LOGIN: 'true' } });
+  try {
+    await initializeDatabase(await local.getD1Database('DB'));
+    const publicOrigin = 'https://worker.example';
+    const unavailable = await loginAt(local, publicOrigin, 'fixture-code');
+    assert.equal(unavailable.code, 503);
+    assert.equal(unavailable.data, null);
+    assert.equal((await loginAt(local, publicOrigin, 'test_fixture')).code, 400);
+
+    const { data } = await loginAt(local, 'http://127.0.0.1', 'test_fixture');
+    const headers = { authorization: 'Bearer ' + data.token };
+    const localMe = await local.dispatchFetch('http://localhost/api/user/me', { headers });
+    assert.equal((await localMe.json()).data.id, data.user.id);
+    const publicMe = await local.dispatchFetch(publicOrigin + '/api/user/me', { headers });
+    assert.equal((await publicMe.json()).code, 401);
+    const socket = await local.dispatchFetch(publicOrigin + '/api/room/ws?room_id=1&token=' + data.token);
+    assert.equal(socket.status, 401);
+  } finally {
+    await local.dispose();
+  }
+});
+
+test('旧账号登录后使用独立会话，上传头像使用随机文件名', async () => {
+  const { data } = await loginAt(mf, 'http://local.test', 'fixture-code');
   assert.equal(data.user.id, 1);
   assert.notEqual(data.token, data.user.openid);
   const me = async (token) => {

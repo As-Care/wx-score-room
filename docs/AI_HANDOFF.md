@@ -45,6 +45,7 @@
 - `src/utils/auth.ts`：
   - Admin 鉴权：支持环境变量 `ADMIN_USERNAME` / `ADMIN_PASSWORD` / `ADMIN_TOKEN_SECRET`，签发 7 天有效期的 HMAC-SHA256 Token；
   - 小程序用户鉴权：`authenticateUser()`（严格拒绝 `id=0` 系统虚拟账号与 `is_guest=1` 虚拟牌友，拒绝凭空注册未知 Token）、`dbGetOrCreateUser()`、`fetchOpenId()`。
+  - 正式登录需要 `WX_APPID` 和 `WX_SECRET`。本地联调如需测试账号，在 `packages/server/.dev.vars` 设置 `ALLOW_LOCAL_MOCK_LOGIN=true` 并通过本机回环地址访问 Wrangler。公网接口拒绝测试登录和此前签发给测试账号的会话。
 - `src/do/RoomDO.ts`：房间实时广播网关，维护在线用户 ID（WebSocket Tags）、`ping/pong` 心跳、`online_status` 与 `update` 广播。
 - `src/services/room.ts`：
   - `getSystemConfigs()` / `parseTimeoutMinutes()`（默认单人空房 30 分钟、多人不活跃 60 分钟，均可通过后台配置）；

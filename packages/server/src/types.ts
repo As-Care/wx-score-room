@@ -4,6 +4,7 @@ export type Bindings = {
   ROOM_DO: DurableObjectNamespace;
   WX_APPID?: string;
   WX_SECRET?: string;
+  ALLOW_LOCAL_MOCK_LOGIN?: string;
   ADMIN_USERNAME?: string;
   ADMIN_PASSWORD?: string;
   ADMIN_TOKEN_SECRET?: string;

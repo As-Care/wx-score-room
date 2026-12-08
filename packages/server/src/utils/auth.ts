@@ -122,16 +122,24 @@ export async function issueUserSession(db: D1Database, userId: number): Promise<
   return token;
 }
 
-export async function findSessionUser(db: D1Database, token: string): Promise<UserRow | null> {
+function allowsLocalMockLogin(request: Request, env: Bindings): boolean {
+  if (env.ALLOW_LOCAL_MOCK_LOGIN !== 'true') return false;
+  const { hostname } = new URL(request.url);
+  return ['localhost', '127.0.0.1', '[::1]'].includes(hostname);
+}
+
+export async function findSessionUser(request: Request, env: Bindings, token: string): Promise<UserRow | null> {
   if (!/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
-  return db.prepare(
+  const user = await env.DB.prepare(
     `SELECT u.id, u.openid, u.nickname, u.avatar_url, u.created_at, u.status, COALESCE(u.is_guest, 0) AS is_guest
      FROM user_sessions s JOIN users u ON u.id = s.user_id
      WHERE s.token_hash = ? AND s.expires_at > unixepoch() AND u.id > 0 AND COALESCE(u.is_guest, 0) = 0`
   ).bind(await hashSessionToken(token)).first<UserRow>();
+  if (user?.openid.startsWith('mock_openid_') && !allowsLocalMockLogin(request, env)) return null;
+  return user;
 }
 
-export async function authenticateUser(request: Request, db: D1Database): Promise<UserRow> {
+export async function authenticateUser(request: Request, env: Bindings): Promise<UserRow> {
   const authHeader = request.headers.get('Authorization');
   if (!authHeader) {
     throw new AppError(401, '未携带登录授权凭证', 200);
@@ -142,7 +150,7 @@ export async function authenticateUser(request: Request, db: D1Database): Promis
     throw new AppError(401, '授权凭证无效', 200);
   }
 
-  const user = await findSessionUser(db, token);
+  const user = await findSessionUser(request, env, token);
 
   if (!user) {
     throw new AppError(401, '登录状态已失效，请重新登录', 200);
@@ -197,21 +205,25 @@ export async function dbGetOrCreateUser(db: D1Database, openid: string): Promise
 }
 
 /**
- * 微信登录 code 换取 openid (无密钥时降级开发模式)
+ * 正式登录通过微信换取 openid。本地联调须显式开启并使用测试凭证。
  */
-export async function fetchOpenId(code: string, bindings: Bindings): Promise<string> {
+export async function fetchOpenId(code: string, bindings: Bindings, request: Request): Promise<string> {
   const appid = (bindings.WX_APPID || '').trim();
   const secret = (bindings.WX_SECRET || '').trim();
 
-  if (!appid || !secret || code.startsWith('test_') || code === 'the code is a mock one') {
-    return `mock_openid_${code}`;
+  if (code.startsWith('test_') || code === 'the code is a mock one') {
+    if (allowsLocalMockLogin(request, bindings)) return `mock_openid_${code}`;
+    throw new AppError(400, '微信登录凭证无效，请重新登录');
+  }
+  if (!appid || !secret) {
+    throw new AppError(503, '微信登录服务未配置，请联系管理员', 503);
   }
 
   const url = `https://api.weixin.qq.com/sns/jscode2session?appid=${encodeURIComponent(appid)}&secret=${encodeURIComponent(secret)}&js_code=${encodeURIComponent(code)}&grant_type=authorization_code`;
   try {
     const response = await fetch(url);
     const body = (await response.json()) as { openid?: string; errcode?: number; errmsg?: string };
-    if (body.openid) {
+    if (response.ok && !body.errcode && typeof body.openid === 'string' && body.openid) {
       return body.openid;
     }
     console.error('[fetchOpenId] 微信验证接口返回错误:', body);
