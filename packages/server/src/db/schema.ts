@@ -22,6 +22,14 @@ const DDL_STATEMENTS = [
     key TEXT PRIMARY KEY,
     value TEXT
   )`,
+  `CREATE TABLE IF NOT EXISTS user_remarks (
+    owner_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    target_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    remark TEXT NOT NULL,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (owner_user_id, target_user_id)
+  )`,
+  'CREATE INDEX IF NOT EXISTS idx_user_remarks_owner ON user_remarks(owner_user_id)',
   'CREATE INDEX IF NOT EXISTS idx_rooms_owner_status ON rooms(owner_id, status)',
   'CREATE INDEX IF NOT EXISTS idx_rooms_status_created ON rooms(status, created_at)',
   'CREATE INDEX IF NOT EXISTS idx_tx_room_undone ON transactions(room_id, is_undone)',
@@ -36,13 +44,13 @@ const DDL_STATEMENTS = [
 async function runEnsureSchema(db: D1Database): Promise<void> {
   // 1 次只读批量探针检查存量库是否已完备，避免每次 Worker 冷启动串行发 8 次 DDL 往返
   const [tablesRes, roomsCols, ruCols, usersCols, txCols, idxRes] = await db.batch<{ name: string }>([
-    db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('user_sessions', 'system_configs')"),
+    db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('user_sessions', 'system_configs', 'user_remarks')"),
     db.prepare('PRAGMA table_info(rooms)'),
     db.prepare('PRAGMA table_info(room_users)'),
     db.prepare('PRAGMA table_info(users)'),
     db.prepare('PRAGMA table_info(transactions)'),
     db.prepare(
-      "SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('idx_user_sessions_expiry', 'idx_tx_score_request', 'idx_transactions_actor')"
+      "SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('idx_user_sessions_expiry', 'idx_tx_score_request', 'idx_transactions_actor', 'idx_user_remarks_owner')"
     )
   ]);
 
@@ -54,8 +62,8 @@ async function runEnsureSchema(db: D1Database): Promise<void> {
   };
 
   const missingAlters = REQUIRED_ALTERS.filter((item) => !colMap[item.table]?.has(item.column));
-  const hasAllTables = (tablesRes.results || []).length >= 2;
-  const hasKeyIndexes = (idxRes.results || []).length >= 3;
+  const hasAllTables = (tablesRes.results || []).length >= 3;
+  const hasKeyIndexes = (idxRes.results || []).length >= 4;
 
   if (missingAlters.length === 0 && hasAllTables && hasKeyIndexes) {
     ensuredDbs.add(db);

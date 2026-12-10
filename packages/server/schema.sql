@@ -68,7 +68,17 @@ CREATE TABLE IF NOT EXISTS system_configs (
     value TEXT
 );
 
+-- 6. 个人好友备注表（仅对设置者本人可见，关联真实微信用户）
+CREATE TABLE IF NOT EXISTS user_remarks (
+    owner_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    target_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    remark TEXT NOT NULL,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (owner_user_id, target_user_id)
+);
+
 -- 常用查询索引
+CREATE INDEX IF NOT EXISTS idx_user_remarks_owner ON user_remarks(owner_user_id);
 CREATE INDEX IF NOT EXISTS idx_rooms_owner_status ON rooms(owner_id, status);
 CREATE INDEX IF NOT EXISTS idx_rooms_status_created ON rooms(status, created_at);
 CREATE INDEX IF NOT EXISTS idx_tx_room_undone ON transactions(room_id, is_undone);

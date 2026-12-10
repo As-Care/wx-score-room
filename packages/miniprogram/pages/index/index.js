@@ -210,6 +210,9 @@ Page({
       this._verifiedToken = app.globalData.token;
       app.globalData.userInfo = user;
       wx.setStorageSync('userInfo', user);
+      if (user.remarks && typeof user.remarks === 'object') {
+        app.setFriendRemarks(user.remarks);
+      }
       this.setData({
         avatarUrl: user.avatar_url || '',
         nickname: user.nickname || '',

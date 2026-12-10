@@ -61,6 +61,16 @@ const ALLOWED_IMAGE_MIME = new Set([
 ]);
 
 const ALLOWED_EXT = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif']);
+function buildRemarksMap(rows?: Array<{ target_user_id: number; remark: string }>): Record<string, string> {
+  const map: Record<string, string> = {};
+  for (const row of rows || []) {
+    if (row.target_user_id > 0 && typeof row.remark === 'string' && row.remark) {
+      map[String(row.target_user_id)] = row.remark;
+    }
+  }
+  return map;
+}
+
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5MB
 
 export const userRoutes = new Hono<AppEnv>();
@@ -102,27 +112,35 @@ userRoutes.get('/api/user/me', async (c) => {
 
     const { singleExpireMinutes } = parseTimeoutMinutes(configs);
 
-    const activeRoom = await c.env.DB
-      .prepare(
-        `SELECT r.id, r.room_code, r.owner_id,
-                (SELECT COUNT(1) FROM room_users ru2 WHERE ru2.room_id = r.id) as player_count
-         FROM room_users ru
-         JOIN rooms r ON ru.room_id = r.id
-         WHERE ru.user_id = ?
-           AND r.status = 0
-           AND NOT (
-             r.created_at < datetime('now', ?)
-             AND (SELECT COUNT(1) FROM room_users ru3 WHERE ru3.room_id = r.id) <= 1
-             AND NOT EXISTS (SELECT 1 FROM transactions t WHERE t.room_id = r.id AND t.is_undone = 0)
-           )
-         ORDER BY r.id DESC
-         LIMIT 1`
-      )
-      .bind(user.id, `-${singleExpireMinutes} minutes`)
-      .first<{ id: number; room_code: string; owner_id: number; player_count: number }>();
+    const [activeRoomRes, remarksRes] = await c.env.DB.batch<any>([
+      c.env.DB
+        .prepare(
+          `SELECT r.id, r.room_code, r.owner_id,
+                  (SELECT COUNT(1) FROM room_users ru2 WHERE ru2.room_id = r.id) as player_count
+           FROM room_users ru
+           JOIN rooms r ON ru.room_id = r.id
+           WHERE ru.user_id = ?
+             AND r.status = 0
+             AND NOT (
+               r.created_at < datetime('now', ?)
+               AND (SELECT COUNT(1) FROM room_users ru3 WHERE ru3.room_id = r.id) <= 1
+               AND NOT EXISTS (SELECT 1 FROM transactions t WHERE t.room_id = r.id AND t.is_undone = 0)
+             )
+           ORDER BY r.id DESC
+           LIMIT 1`
+        )
+        .bind(user.id, `-${singleExpireMinutes} minutes`),
+      c.env.DB
+        .prepare('SELECT target_user_id, remark FROM user_remarks WHERE owner_user_id = ?')
+        .bind(user.id)
+    ]);
+    const activeRoom = activeRoomRes.results[0] as
+      | { id: number; room_code: string; owner_id: number; player_count: number }
+      | undefined;
 
     return jsonOk({
       ...user,
+      remarks: buildRemarksMap(remarksRes.results),
       config: {
         announcement: configs.announcement,
         maintenance_mode: parseInt(configs.maintenance_mode || '0', 10) || 0
@@ -276,7 +294,7 @@ userRoutes.get('/api/user/history', async (c) => {
     const rangeSql = cutoffUtc ? 'AND r.created_at >= ?' : '';
     const rangeBind = cutoffUtc ? [cutoffUtc] : [];
 
-    const [history, friends, summaryRes] = await c.env.DB.batch<any>([
+    const [history, friends, summaryRes, remarksRes] = await c.env.DB.batch<any>([
       c.env.DB
         .prepare(
           `SELECT r.id as room_id, r.room_code, r.owner_id, u.nickname as owner_nickname,
@@ -345,7 +363,11 @@ userRoutes.get('/api/user/history', async (c) => {
              AND EXISTS (SELECT 1 FROM transactions t WHERE t.room_id = r.id AND t.is_undone = 0)
              AND (SELECT COUNT(1) FROM room_users ru3 WHERE ru3.room_id = r.id) > 1`
         )
-        .bind(user.id, ...rangeBind)
+        .bind(user.id, ...rangeBind),
+
+      c.env.DB
+        .prepare('SELECT target_user_id, remark FROM user_remarks WHERE owner_user_id = ?')
+        .bind(user.id)
     ]);
     const summary = summaryRes.results[0];
 
@@ -380,6 +402,7 @@ userRoutes.get('/api/user/history', async (c) => {
       range,
       history: historyWithExpire,
       friends: formattedFriends,
+      remarks: buildRemarksMap(remarksRes.results),
       summary: {
         total: summary?.total || 0,
         wins: summary?.wins || 0,
@@ -490,6 +513,72 @@ userRoutes.get('/api/user/friend-detail', async (c) => {
     });
   } catch (err) {
     return handleRouteError(err, '获取战友交手详情失败');
+  }
+});
+
+// 6.2 获取当前用户设置的所有好友备注
+userRoutes.get('/api/user/remarks', async (c) => {
+  try {
+    await ensureSchema(c.env.DB);
+    const user = await authenticateUser(c.req.raw, c.env);
+    const res = await c.env.DB
+      .prepare('SELECT target_user_id, remark FROM user_remarks WHERE owner_user_id = ?')
+      .bind(user.id)
+      .all<{ target_user_id: number; remark: string }>();
+    return jsonOk({ remarks: buildRemarksMap(res.results) });
+  } catch (err) {
+    return handleRouteError(err, '获取好友备注失败');
+  }
+});
+
+// 6.3 设置、修改或清除好友备注（传空字符串表示清除，恢复显示对方原微信昵称）
+userRoutes.post('/api/user/remark', async (c) => {
+  try {
+    await ensureSchema(c.env.DB);
+    const user = await authenticateUser(c.req.raw, c.env);
+    const body = await c.req.json().catch(() => ({} as Record<string, unknown>));
+
+    const targetUserId = parsePositiveInt(body.target_user_id);
+    if (!targetUserId) {
+      return jsonErr(400, '缺少有效的好友ID');
+    }
+    if (targetUserId === user.id) {
+      return jsonErr(400, '不能给自己设置好友备注');
+    }
+
+    const remark = typeof body.remark === 'string' ? body.remark.trim() : '';
+    if (remark.length > 16) {
+      return jsonErr(400, '好友备注最多 16 个字符');
+    }
+
+    const targetUser = await c.env.DB
+      .prepare('SELECT id FROM users WHERE id = ? AND id > 0 AND COALESCE(is_guest, 0) = 0')
+      .bind(targetUserId)
+      .first<{ id: number }>();
+    if (!targetUser) {
+      return jsonErr(404, '目标好友不存在或不支持备注');
+    }
+
+    if (!remark) {
+      await c.env.DB
+        .prepare('DELETE FROM user_remarks WHERE owner_user_id = ? AND target_user_id = ?')
+        .bind(user.id, targetUserId)
+        .run();
+    } else {
+      await c.env.DB
+        .prepare(
+          `INSERT INTO user_remarks (owner_user_id, target_user_id, remark, updated_at)
+           VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+           ON CONFLICT(owner_user_id, target_user_id)
+           DO UPDATE SET remark = excluded.remark, updated_at = CURRENT_TIMESTAMP`
+        )
+        .bind(user.id, targetUserId, remark)
+        .run();
+    }
+
+    return jsonOk({ target_user_id: targetUserId, remark });
+  } catch (err) {
+    return handleRouteError(err, '保存好友备注失败');
   }
 });
 

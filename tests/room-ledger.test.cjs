@@ -458,3 +458,39 @@ test('同一房间的新客户端收到30条，旧客户端仍可同步完整账
   const oldPoll = (await billRequest('poll', id)).data;
   assert.equal(oldPoll.transactions.length, 31);
 });
+
+test('好友备注支持设置、修改、清空且按本人隔离，随 /me、/history 和 /remarks 返回', async () => {
+  await room(81, [1, 2]);
+  const guest = await request('guest/add', { room_id: 81, nickname: '临时牌友' });
+  assert.equal(guest.code, 0);
+
+  const userPost = async (path, body, actor = 1) => (await mf.dispatchFetch(`http://local.test/api/user/${path}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${tokens[actor]}` },
+    body: JSON.stringify(body)
+  })).json();
+  const userGet = async (path, actor = 1) => (await mf.dispatchFetch(`http://local.test/api/user/${path}`, {
+    headers: { authorization: `Bearer ${tokens[actor]}` }
+  })).json();
+
+  // 拒绝给自己、虚拟牌友或超长字符串设置备注
+  assert.equal((await userPost('remark', { target_user_id: 1, remark: '自己' }, 1)).code, 400);
+  assert.equal((await userPost('remark', { target_user_id: guest.data.user_id, remark: '虚拟' }, 1)).code, 404);
+  assert.equal((await userPost('remark', { target_user_id: 2, remark: '字'.repeat(17) }, 1)).code, 400);
+
+  // 用户 1 给用户 2 设备注；用户 2 看不到用户 1 的备注
+  assert.deepEqual((await userPost('remark', { target_user_id: 2, remark: ' 阿强(公司) ' }, 1)).data, {
+    target_user_id: 2,
+    remark: '阿强(公司)'
+  });
+  assert.equal((await userGet('me', 1)).data.remarks['2'], '阿强(公司)');
+  assert.equal((await userGet('history', 1)).data.remarks['2'], '阿强(公司)');
+  assert.equal((await userGet('remarks', 1)).data.remarks['2'], '阿强(公司)');
+  assert.deepEqual((await userGet('remarks', 2)).data.remarks, {});
+
+  // 修改备注后覆盖生效；传空字符串则清除备注
+  assert.equal((await userPost('remark', { target_user_id: 2, remark: '强哥' }, 1)).data.remark, '强哥');
+  assert.equal((await userGet('remarks', 1)).data.remarks['2'], '强哥');
+  assert.equal((await userPost('remark', { target_user_id: 2, remark: '   ' }, 1)).data.remark, '');
+  assert.deepEqual((await userGet('remarks', 1)).data.remarks, {});
+});

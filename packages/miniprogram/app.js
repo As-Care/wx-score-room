@@ -5,6 +5,7 @@ App({
     apiUrl: 'https://wx-score-room.carelife.top',
     token: '',
     userInfo: null,
+    friendRemarks: {},
     maintenanceMode: false,
     theme: 'light' // 'light' | 'dark'
   },
@@ -42,6 +43,7 @@ App({
     }
     if (userInfo) {
       this.globalData.userInfo = userInfo;
+      this.loadCachedFriendRemarks(userInfo.id);
     }
     this.globalData.theme = savedTheme === 'dark' ? 'dark' : 'light';
     this.applySystemTheme(this.globalData.theme);
@@ -117,11 +119,66 @@ App({
     return nextTheme;
   },
 
+  loadCachedFriendRemarks: function (userId) {
+    const id = userId || this.globalData.userInfo?.id;
+    if (!id || typeof wx.getStorageSync !== 'function') return {};
+    try {
+      const cached = wx.getStorageSync(`friendRemarks_${id}`);
+      if (cached && typeof cached === 'object' && !Array.isArray(cached)) {
+        this.globalData.friendRemarks = { ...cached };
+        return this.globalData.friendRemarks;
+      }
+    } catch {}
+    return this.globalData.friendRemarks || {};
+  },
+
+  setFriendRemarks: function (remarksMap) {
+    const clean = {};
+    if (remarksMap && typeof remarksMap === 'object') {
+      for (const [k, v] of Object.entries(remarksMap)) {
+        if (typeof v === 'string' && v.trim()) {
+          clean[String(k)] = v.trim();
+        }
+      }
+    }
+    this.globalData.friendRemarks = clean;
+    this._remarksLoaded = true;
+    const id = this.globalData.userInfo?.id;
+    if (id) {
+      try {
+        wx.setStorageSync(`friendRemarks_${id}`, clean);
+      } catch {}
+    }
+    return clean;
+  },
+
+  setSingleFriendRemark: function (targetUserId, remark) {
+    const next = { ...(this.globalData.friendRemarks || {}) };
+    const trimmed = typeof remark === 'string' ? remark.trim() : '';
+    if (trimmed) {
+      next[String(targetUserId)] = trimmed;
+    } else {
+      delete next[String(targetUserId)];
+    }
+    return this.setFriendRemarks(next);
+  },
+
+  getFriendRemark: function (userId) {
+    if (!userId) return '';
+    return this.globalData.friendRemarks?.[String(userId)] || '';
+  },
+
+  getDisplayName: function (userId, fallbackNickname) {
+    return this.getFriendRemark(userId) || fallbackNickname || '';
+  },
+
   clearSession: function () {
     wx.removeStorageSync('token');
     wx.removeStorageSync('userInfo');
     this.globalData.token = '';
     this.globalData.userInfo = null;
+    this.globalData.friendRemarks = {};
+    this._remarksLoaded = false;
   },
 
   handleBannedState: function (message) {

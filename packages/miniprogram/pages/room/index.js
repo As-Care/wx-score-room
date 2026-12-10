@@ -52,12 +52,15 @@ Page({
     showSettleReport: false,
     showAddGuestModal: false,
     showRenameGuestModal: false,
+    showRemarkModal: false,
     showMemberModal: false,
 
-    // 虚拟牌友与成员管理
+    // 虚拟牌友、好友备注与成员管理
     inputGuestNickname: '',
     renameGuestTarget: null,
     inputRenameGuestNickname: '',
+    remarkTarget: null,
+    inputRemarkValue: '',
     guestPlayers: [],
     myCanLeave: false,
 
@@ -158,6 +161,7 @@ Page({
     app.applySystemTheme(theme);
     this.isPageVisible = true;
     this._refreshPendingScore();
+    this.syncFriendRemarksIfNeeded();
     this.pollRoomData();
     this.startDurationTimer();
     if (this.data.roomStatus !== 1) {
@@ -228,6 +232,98 @@ Page({
     };
   },
 
+  _applyRemarksToTransactions: function (rows) {
+    const resolveName = (id, raw) => (typeof app.getDisplayName === 'function' ? app.getDisplayName(id, raw) : raw);
+    return (rows || []).map((t) => {
+      const rawFrom = t.raw_from_nickname || t.from_nickname;
+      const rawTo = t.raw_to_nickname || t.to_nickname;
+      return {
+        ...t,
+        raw_from_nickname: rawFrom,
+        raw_to_nickname: rawTo,
+        from_nickname: resolveName(t.from_user_id, rawFrom),
+        to_nickname: t.to_user_id > 0 ? resolveName(t.to_user_id, rawTo) : rawTo
+      };
+    });
+  },
+
+  _applyRemarkToPlayer: function (p) {
+    const rawNickname = p.raw_nickname || p.nickname;
+    const isGuest = p.is_guest ? 1 : 0;
+    const remark = !isGuest && typeof app.getFriendRemark === 'function' ? app.getFriendRemark(p.user_id) : '';
+    return {
+      ...p,
+      raw_nickname: rawNickname,
+      remark,
+      nickname: isGuest ? rawNickname : (remark || rawNickname),
+      score: sanitizeScore(p.score),
+      is_guest: isGuest,
+      has_tx: p.has_tx ? 1 : 0
+    };
+  },
+
+  syncFriendRemarksIfNeeded: function () {
+    if (!app.globalData.token || app._remarksLoaded) return;
+    app.request({ url: '/api/user/remarks', silent: true }).then((res) => {
+      if (this._unloaded || !res || !res.remarks) return;
+      app.setFriendRemarks(res.remarks);
+      this._refreshRemarkDisplays();
+    }).catch(() => {});
+  },
+
+  _refreshRemarkDisplays: function () {
+    if (!this.data.players || !this.data.players.length) return;
+    const updatedPlayers = this.data.players.map((p) => this._applyRemarkToPlayer(p));
+    const guestPlayers = updatedPlayers.filter((p) => p.is_guest === 1);
+    const nextData = {
+      players: updatedPlayers,
+      guestPlayers
+    };
+
+    if (this.data.selectedPlayer) {
+      const matched = updatedPlayers.find((p) => p.user_id === this.data.selectedPlayer.user_id);
+      if (matched) nextData.selectedPlayer = matched;
+    }
+
+    if (this._billSnapshot) {
+      if (this._billSnapshot.head && Array.isArray(this._billSnapshot.head.rows)) {
+        this._billSnapshot.head.rows = this._applyRemarksToTransactions(this._billSnapshot.head.rows);
+      }
+      if (Array.isArray(this._billSnapshot.legacyRows)) {
+        this._billSnapshot.legacyRows = this._applyRemarksToTransactions(this._billSnapshot.legacyRows);
+      }
+      const billView = this._billView(
+        this.data.activeBillTab,
+        this.data.filterPlayerId,
+        updatedPlayers,
+        this.data.myUserId,
+        this._billSnapshot.stats
+      );
+      Object.assign(nextData, billView);
+    }
+
+    if (this._billWindow && Array.isArray(this._billWindow.rows)) {
+      this._billWindow.rows = this._applyRemarksToTransactions(this._billWindow.rows);
+      nextData.displayTransactions = this._billWindow.rows;
+    } else if (Array.isArray(this.data.displayTransactions) && this.data.displayTransactions.length) {
+      nextData.displayTransactions = this._applyRemarksToTransactions(this.data.displayTransactions);
+    }
+
+    if (this.data.showSettleReport || this.data.roomStatus === 1) {
+      const sorted = [...updatedPlayers].sort((a, b) => b.score - a.score);
+      nextData.sortedPlayers = sorted;
+      nextData.settleSchemes = calculateSettleSchemes(
+        sorted,
+        this.data.roomInfo?.accumulated_tea_money || 0,
+        this.data.selectedTeaRecipientId
+      );
+    }
+
+    this.setData(nextData, () => {
+      if (this.data.isTrendExpanded) this.drawTrendChart();
+    });
+  },
+
   // 旧版服务端只支持全量快照；保留原始数据供本地分页，渲染层只接收当前列表。
   _legacyBillSnapshot: function (payload) {
     const sorted = [...(payload.transactions || [])].sort((a, b) => {
@@ -235,7 +331,7 @@ Page({
       const bt = b.raw_created_at || b.created_at || '';
       return at === bt ? b.id - a.id : (at < bt ? 1 : -1);
     });
-    const rows = formatTransactionsList(sorted);
+    const rows = this._applyRemarksToTransactions(formatTransactionsList(sorted));
     const valid = rows.filter(t => t.is_undone !== 1);
     const playerTotals = (payload.players || []).map(p => {
       const related = valid.filter(t => t.from_user_id === p.user_id || t.to_user_id === p.user_id);
@@ -267,7 +363,7 @@ Page({
     if (scope) url += `&user_id=${scope}`;
     if (cursor) url += `&cursor=${encodeURIComponent(cursor)}`;
     return app.request({ url, silent: true }).then(res => ({
-      rows: formatTransactionsList(res.transactions), cursor: res.bill_page.next_cursor, version: res.version
+      rows: this._applyRemarksToTransactions(formatTransactionsList(res.transactions)), cursor: res.bill_page.next_cursor, version: res.version
     }));
   },
 
@@ -410,12 +506,7 @@ Page({
     };
 
     const formattedPlayers = (payload.players || [])
-      .map((p) => ({
-        ...p,
-        score: sanitizeScore(p.score),
-        is_guest: p.is_guest ? 1 : 0,
-        has_tx: p.has_tx ? 1 : 0
-      }))
+      .map((p) => this._applyRemarkToPlayer(p))
       .sort((a, b) => {
         if (a.user_id === myId) return -1;
         if (b.user_id === myId) return 1;
@@ -456,7 +547,7 @@ Page({
     const snapshot = payload.bill_page ? {
       version: room.version, stats: payload.bill_stats,
       names: JSON.stringify(formattedPlayers.map(p => [p.user_id, p.nickname])),
-      head: { rows: formatTransactionsList(payload.transactions), cursor: payload.bill_page.next_cursor, version: room.version }
+      head: { rows: this._applyRemarksToTransactions(formatTransactionsList(payload.transactions)), cursor: payload.bill_page.next_cursor, version: room.version }
     } : this._legacyBillSnapshot(payload);
     this._billSnapshot = snapshot;
     const billView = this._billView(this.data.activeBillTab, this.data.filterPlayerId, formattedPlayers, myId, snapshot.stats);
@@ -1382,8 +1473,90 @@ Page({
 
   onPlayerTap: function (e) {
     const clickedPlayer = e.currentTarget.dataset.user;
-    if (!clickedPlayer || this.data.roomInfo.status === 1) return;
+    if (!clickedPlayer) return;
+    if (this.data.roomInfo.status === 1) {
+      // 已结算房间内点击其他真实玩家时，仍可为其添加或修改备注
+      if (clickedPlayer.user_id !== this.data.myUserId && clickedPlayer.is_guest !== 1) {
+        this._openRemarkModalForPlayer(clickedPlayer);
+      }
+      return;
+    }
     this._openScoreModalForPlayer(clickedPlayer, 'pay_to_target');
+  },
+
+  _openRemarkModalForPlayer: function (player) {
+    if (!player || player.user_id === this.data.myUserId || player.is_guest === 1) return;
+    const latest = this.data.players.find((p) => p.user_id === player.user_id) || player;
+    this.setData({
+      showScoreModal: false,
+      showMemberModal: false,
+      showRemarkModal: true,
+      remarkTarget: latest,
+      inputRemarkValue: app.getFriendRemark(latest.user_id),
+      keyboardHeight: 0
+    });
+  },
+
+  onOpenRemarkModal: function (e) {
+    const player = e?.currentTarget?.dataset?.user || this.data.selectedPlayer;
+    this._openRemarkModalForPlayer(player);
+  },
+
+  onCloseRemarkPopup: function () {
+    this.setData({
+      showRemarkModal: false,
+      remarkTarget: null,
+      inputRemarkValue: '',
+      keyboardHeight: 0
+    });
+  },
+
+  onRemarkInput: function (e) {
+    this.setData({ inputRemarkValue: e.detail || '' });
+  },
+
+  onClearRemarkInput: function () {
+    this.setData({ inputRemarkValue: '' });
+  },
+
+  submitFriendRemark: function () {
+    if (this._submitting || !this.data.remarkTarget) return;
+    const targetUserId = this.data.remarkTarget.user_id;
+    const remark = String(this.data.inputRemarkValue || '').trim();
+    if (remark.length > 16) {
+      wx.showToast({ title: '备注最多 16 个字符', icon: 'none' });
+      return;
+    }
+
+    this._submitting = true;
+    app.request({
+      url: '/api/user/remark',
+      method: 'POST',
+      data: { target_user_id: targetUserId, remark },
+      loading: true,
+      loadingTitle: '保存备注...'
+    }).then((res) => {
+      const savedRemark = typeof res?.remark === 'string' ? res.remark : remark;
+      app.setSingleFriendRemark(targetUserId, savedRemark);
+      // 同步清理战绩页本地缓存，确保返回战绩中心/我的战友时立即生效
+      const myId = app.globalData.userInfo?.id;
+      if (myId) {
+        for (const range of ['all', 'week', 'month', 'year']) {
+          try { wx.removeStorageSync(`profileHistoryCache_${myId}_${range}`); } catch {}
+        }
+      }
+      this.setData({
+        showRemarkModal: false,
+        remarkTarget: null,
+        inputRemarkValue: '',
+        keyboardHeight: 0
+      }, () => {
+        this._refreshRemarkDisplays();
+      });
+      wx.showToast({ title: savedRemark ? '备注已保存' : '已清除备注', icon: 'success', duration: 900 });
+    }).catch(() => {}).finally(() => {
+      this._submitting = false;
+    });
   },
 
   switchScoreMode: function (e) {

@@ -670,3 +670,72 @@ test('战绩中心先秒出本地缓存再静默刷新，忽略过期的筛选�
   assert.equal(second.page.data.totalScore, 0);
   assert.equal(second.page.data.historyRooms.length, 0);
 });
+
+test('房间页与我的战友页共享持久化好友备注，修改和清空均实时更新显示', async () => {
+  const storage = new Map();
+  const requests = [];
+  const runtime = {
+    getStorageSync: key => structuredClone(storage.get(key) ?? ''),
+    setStorageSync: (key, value) => storage.set(key, structuredClone(value)),
+    removeStorageSync: key => storage.delete(key),
+    request: req => requests.push(req)
+  };
+
+  // 1. 房间页给真实好友添加备注：保存后玩家卡与流水立即切换为备注名
+  const roomClient = createClient('room', runtime);
+  roomClient.app.globalData.userInfo = { id: 1, nickname: '我', avatar_url: '' };
+  roomClient.page.data.roomId = 9;
+  roomClient.page.data.myUserId = 1;
+  roomClient.page.applyRoomData({
+    room: { id: 9, version: 2, status: 0, total_tea_money: 0, tea_money_per_tx: 0 },
+    players: [
+      { user_id: 1, nickname: '我', score: -10 },
+      { user_id: 2, nickname: '玩家_1232', score: 10 }
+    ],
+    transactions: [
+      { id: 1, from_user_id: 1, from_nickname: '我', to_user_id: 2, to_nickname: '玩家_1232', amount: 10, tea_deducted: 0, is_undone: 0, created_at: '2026-12-10 08:00:00' }
+    ]
+  });
+  await new Promise(setImmediate);
+
+  roomClient.page.onOpenRemarkModal({ currentTarget: { dataset: { user: roomClient.page.data.players[1] } } });
+  roomClient.page.onRemarkInput({ detail: '老王' });
+  roomClient.page.submitFriendRemark();
+  assert.equal(requests.length, 1);
+  assert.ok(requests[0].url.endsWith('/api/user/remark'));
+  assert.deepEqual({ ...requests[0].data }, { target_user_id: 2, remark: '老王' });
+  respond(requests[0], { target_user_id: 2, remark: '老王' });
+  await new Promise(setImmediate);
+
+  assert.equal(roomClient.page.data.players[1].nickname, '老王');
+  assert.equal(roomClient.page.data.players[1].raw_nickname, '玩家_1232');
+  assert.equal(roomClient.page.data.displayTransactions[0].to_nickname, '老王');
+
+  // 2. 战绩中心我的战友页：加载服务端 remarks 后显示备注，支持修改与清空恢复原名
+  const profileClient = createClient('profile', runtime);
+  profileClient.app.globalData.userInfo = { id: 1, nickname: '我', avatar_url: '' };
+  profileClient.page.onLoad();
+  respond(requests[1], {
+    history: [{ room_id: 9, room_code: 'AAA999', owner_id: 2, owner_nickname: '玩家_1232', final_score: -10, accumulated_tea_money: 0, created_at: '2026-12-10 08:00:00' }],
+    friends: [{ friend_id: 2, nickname: '玩家_1232', avatar_url: '', play_count: 1, net_score: 10 }],
+    remarks: { '2': '老王' },
+    summary: { total: 1, wins: 0, losses: 1, total_score: -10 }
+  });
+  await new Promise(setImmediate);
+
+  const friendRow = profileClient.page.data.friendsList.find(f => f.friend_id === 2);
+  assert.equal(friendRow.nickname, '老王');
+  assert.equal(friendRow.raw_nickname, '玩家_1232');
+  assert.equal(profileClient.page.data.historyRooms[0].owner_nickname, '老王');
+
+  profileClient.page.onOpenRemarkModal({ currentTarget: { dataset: { friend: friendRow } } });
+  profileClient.page.onClearRemarkInput();
+  profileClient.page.submitFriendRemark();
+  respond(requests[2], { target_user_id: 2, remark: '' });
+  await new Promise(setImmediate);
+
+  const restoredRow = profileClient.page.data.friendsList.find(f => f.friend_id === 2);
+  assert.equal(restoredRow.nickname, '玩家_1232');
+  assert.equal(restoredRow.remark, '');
+  assert.equal(profileClient.page.data.historyRooms[0].owner_nickname, '玩家_1232');
+});

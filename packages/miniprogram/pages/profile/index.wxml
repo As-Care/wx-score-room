@@ -194,9 +194,17 @@
             <view class="me-badge" wx:if="{{item.isMe}}">我</view>
           </view>
 
-          <view class="friend-main-info flex-1 flex-column">
-            <text class="friend-name">{{item.nickname}}</text>
-            <text class="friend-count" wx:if="{{!item.isMe}}">共同对局 {{item.play_count}} 次 · 点击看交手</text>
+          <view class="friend-main-info flex-1 flex-column" style="min-width: 0;">
+            <view class="friend-name-row flex-row align-center">
+              <text class="friend-name ellipsis">{{item.nickname}}</text>
+              <view class="friend-remark-btn flex-row align-center" wx:if="{{!item.isMe}}" catchtap="onOpenRemarkModal" data-friend="{{item}}">
+                <van-icon name="edit" size="11px" />
+                <text>{{item.remark ? '改备注' : '备注'}}</text>
+              </view>
+            </view>
+            <text class="friend-count ellipsis" wx:if="{{!item.isMe}}">
+              <block wx:if="{{item.remark}}">原名: {{item.raw_nickname}} · </block>共同对局 {{item.play_count}} 次
+            </text>
           </view>
 
           <view class="friend-outcome-box flex-column align-end">
@@ -236,10 +244,16 @@
           <view class="friend-avatar-text flex-center" wx:else>{{friendDetailInfo.nickname[0] || '?'}}</view>
         </view>
         <view class="flex-column" style="flex: 1; min-width: 0;">
-          <view class="flex-row align-center">
+          <view class="flex-row align-center" style="gap: 12rpx;">
             <text class="fd-title ellipsis">与【{{friendDetailInfo.nickname}}】交手记录</text>
+            <view class="friend-remark-btn flex-row align-center" catchtap="onOpenRemarkModal">
+              <van-icon name="edit" size="11px" />
+              <text>{{friendDetailInfo.remark ? '改备注' : '加备注'}}</text>
+            </view>
           </view>
-          <text class="fd-range-tag">统计范围：{{timeRangeLabel}}已结算对局</text>
+          <text class="fd-range-tag">
+            <block wx:if="{{friendDetailInfo.remark}}">原名：{{friendDetailInfo.raw_nickname}} · </block>统计范围：{{timeRangeLabel}}已结算对局
+          </text>
         </view>
       </view>
 
@@ -310,6 +324,46 @@
           </view>
         </scroll-view>
       </block>
+    </view>
+  </van-popup>
+
+  <!-- 修改好友备注弹窗 -->
+  <van-popup
+    show="{{ showRemarkModal }}"
+    round
+    position="bottom"
+    z-index="1200"
+    bind:close="onCloseRemarkPopup"
+    custom-style="padding-bottom: {{keyboardHeight > 0 ? keyboardHeight + 'px' : '40rpx'}}; border-radius: 40rpx 40rpx 0 0; transition: padding-bottom 0.12s ease-out;"
+  >
+    <view class="remark-popup-content flex-column {{theme === 'dark' ? 'theme-dark' : ''}}">
+      <text class="remark-popup-title">🏷️ 设置好友备注</text>
+      <text class="remark-popup-desc">微信原昵称：{{remarkTarget.raw_nickname}}。备注仅对你本人可见，下次同局自动展示。</text>
+
+      <van-field
+        label="好友备注"
+        placeholder="输入备注名，留空可清除"
+        value="{{inputRemarkValue}}"
+        maxlength="{{16}}"
+        bind:change="onRemarkInput"
+        input-align="right"
+        adjust-position="{{false}}"
+        bind:focus="onRemarkFocus"
+        bind:blur="onRemarkBlur"
+      />
+
+      <view class="remark-clear-row flex-row" wx:if="{{inputRemarkValue}}">
+        <text class="remark-clear-link" bindtap="onClearRemarkInput">清空备注（恢复显示原昵称）</text>
+      </view>
+
+      <view class="remark-popup-actions flex-row justify-between">
+        <view style="width: 48%;">
+          <van-button custom-class="btn-outline" block bindtap="onCloseRemarkPopup">取消</van-button>
+        </view>
+        <view style="width: 48%;">
+          <van-button custom-class="btn-green" block bindtap="submitFriendRemark">保存备注</van-button>
+        </view>
+      </view>
     </view>
   </van-popup>
 </view>

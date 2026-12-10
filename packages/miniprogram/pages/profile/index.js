@@ -35,6 +35,12 @@ Page({
     friendDetailSummary: null,
     friendDetailRooms: [],
 
+    // 好友备注弹窗
+    showRemarkModal: false,
+    remarkTarget: null,
+    inputRemarkValue: '',
+    keyboardHeight: 0,
+
     // 分页与加载状态管理
     page: 1,
     limit: 20,
@@ -53,21 +59,44 @@ Page({
     return `profileHistoryCache_${userId}_${range || 'all'}`;
   },
 
+  _applyRemarkToFriend: function (f) {
+    if (!f || f.isMe) return f;
+    const rawNickname = f.raw_nickname || f.nickname;
+    const remark = app.getFriendRemark(f.friend_id);
+    return {
+      ...f,
+      raw_nickname: rawNickname,
+      remark,
+      nickname: remark || rawNickname
+    };
+  },
+
+  _applyRemarkToHistoryRoom: function (r) {
+    const rawOwner = r.raw_owner_nickname || r.owner_nickname;
+    return {
+      ...r,
+      raw_owner_nickname: rawOwner,
+      owner_nickname: r.owner_id ? app.getDisplayName(r.owner_id, rawOwner) : rawOwner
+    };
+  },
+
   hydrateFromCache: function (range) {
     const key = this.getProfileCacheKey(range);
     if (!key) return false;
     try {
       const cached = wx.getStorageSync(key);
       if (!cached || !Array.isArray(cached.historyRooms) || !Array.isArray(cached.rawFriendsList)) return false;
+      const rooms = cached.historyRooms.map((r) => this._applyRemarkToHistoryRoom(r));
+      const ranked = cached.rawFriendsList.map((f) => this._applyRemarkToFriend(f));
       const sortAsc = this.data.sortAscending;
-      const sortedFriends = [...cached.rawFriendsList].sort((a, b) =>
+      const sortedFriends = [...ranked].sort((a, b) =>
         sortAsc ? a.net_score - b.net_score : b.net_score - a.net_score
       );
       this.setData({
-        historyRooms: cached.historyRooms,
-        hasOwnedRoom: cached.historyRooms.some((r) => r.is_owner),
+        historyRooms: rooms,
+        hasOwnedRoom: rooms.some((r) => r.is_owner),
         friendsList: sortedFriends,
-        rawFriendsList: cached.rawFriendsList,
+        rawFriendsList: ranked,
         wins: cached.wins || 0,
         losses: cached.losses || 0,
         totalGames: cached.totalGames || 0,
@@ -174,8 +203,11 @@ Page({
       silent: silentSWR
     }).then((data) => {
       if (seq !== this._requestSeq) return;
+      if (data.remarks && typeof data.remarks === 'object') {
+        app.setFriendRemarks(data.remarks);
+      }
       const myId = app.globalData.userInfo ? app.globalData.userInfo.id : 0;
-      const formattedHistory = (data.history || []).map((item) => ({
+      const formattedHistory = (data.history || []).map((item) => this._applyRemarkToHistoryRoom({
         ...item,
         is_owner: typeof item.is_owner === 'boolean' ? item.is_owner : item.owner_id === myId,
         final_score: sanitizeScore(item.final_score),
@@ -202,7 +234,7 @@ Page({
         isMe: true
       };
 
-      const rawFriends = (data.friends || []).map((f) => ({
+      const rawFriends = (data.friends || []).map((f) => this._applyRemarkToFriend({
         ...f,
         net_score: sanitizeScore(f.net_score)
       }));
@@ -285,7 +317,9 @@ Page({
       friendDetailLoading: true,
       friendDetailInfo: {
         id: friend.friend_id,
-        nickname: friend.nickname,
+        raw_nickname: friend.raw_nickname || friend.nickname,
+        remark: app.getFriendRemark(friend.friend_id),
+        nickname: app.getDisplayName(friend.friend_id, friend.raw_nickname || friend.nickname),
         avatar_url: friend.avatar_url || ''
       },
       friendDetailSummary: null,
@@ -305,8 +339,18 @@ Page({
         created_at: r.created_at ? formatLocalTime(r.created_at) : ''
       }));
       const summary = res.summary || {};
+      const detailSource = res.friend || this.data.friendDetailInfo;
+      const rawName = detailSource.raw_nickname || detailSource.nickname;
+      const detailId = detailSource.id || friend.friend_id;
+      const remark = app.getFriendRemark(detailId);
       this.setData({
-        friendDetailInfo: res.friend || this.data.friendDetailInfo,
+        friendDetailInfo: {
+          ...detailSource,
+          id: detailId,
+          raw_nickname: rawName,
+          remark,
+          nickname: remark || rawName
+        },
         friendDetailSummary: {
           co_games: summary.co_games || 0,
           my_wins: summary.my_wins || 0,
@@ -330,6 +374,106 @@ Page({
 
   onCloseFriendDetail: function () {
     this.setData({ showFriendDetail: false });
+  },
+
+  onOpenRemarkModal: function (e) {
+    const datasetFriend = e?.currentTarget?.dataset?.friend;
+    let targetId = 0;
+    let rawNickname = '';
+    if (datasetFriend && !datasetFriend.isMe) {
+      targetId = datasetFriend.friend_id || datasetFriend.id;
+      rawNickname = datasetFriend.raw_nickname || datasetFriend.nickname || '';
+    } else if (this.data.friendDetailInfo) {
+      targetId = this.data.friendDetailInfo.id;
+      rawNickname = this.data.friendDetailInfo.raw_nickname || this.data.friendDetailInfo.nickname || '';
+    }
+    if (!targetId) return;
+    this.setData({
+      showRemarkModal: true,
+      remarkTarget: { id: targetId, raw_nickname: rawNickname },
+      inputRemarkValue: app.getFriendRemark(targetId),
+      keyboardHeight: 0
+    });
+  },
+
+  onCloseRemarkPopup: function () {
+    this.setData({
+      showRemarkModal: false,
+      remarkTarget: null,
+      inputRemarkValue: '',
+      keyboardHeight: 0
+    });
+  },
+
+  onRemarkInput: function (e) {
+    this.setData({ inputRemarkValue: e.detail || '' });
+  },
+
+  onClearRemarkInput: function () {
+    this.setData({ inputRemarkValue: '' });
+  },
+
+  onRemarkFocus: function (e) {
+    this.setData({ keyboardHeight: e.detail.height || 0 });
+  },
+
+  onRemarkBlur: function () {
+    this.setData({ keyboardHeight: 0 });
+  },
+
+  submitFriendRemark: function () {
+    if (this._savingRemark || !this.data.remarkTarget) return;
+    const targetUserId = this.data.remarkTarget.id;
+    const remark = String(this.data.inputRemarkValue || '').trim();
+    if (remark.length > 16) {
+      wx.showToast({ title: '备注最多 16 个字符', icon: 'none' });
+      return;
+    }
+
+    this._savingRemark = true;
+    app.request({
+      url: '/api/user/remark',
+      method: 'POST',
+      data: { target_user_id: targetUserId, remark },
+      loading: true,
+      loadingTitle: '保存备注...'
+    }).then((res) => {
+      const savedRemark = typeof res?.remark === 'string' ? res.remark : remark;
+      app.setSingleFriendRemark(targetUserId, savedRemark);
+      this.clearProfileCaches();
+
+      const updatedRaw = this.data.rawFriendsList.map((f) => this._applyRemarkToFriend(f));
+      const sortAsc = this.data.sortAscending;
+      const updatedFriends = [...updatedRaw].sort((a, b) =>
+        sortAsc ? a.net_score - b.net_score : b.net_score - a.net_score
+      );
+      const updatedHistory = this.data.historyRooms.map((r) => this._applyRemarkToHistoryRoom(r));
+
+      const nextData = {
+        showRemarkModal: false,
+        remarkTarget: null,
+        inputRemarkValue: '',
+        keyboardHeight: 0,
+        rawFriendsList: updatedRaw,
+        friendsList: updatedFriends,
+        historyRooms: updatedHistory
+      };
+
+      if (this.data.friendDetailInfo && this.data.friendDetailInfo.id === targetUserId) {
+        const rawName = this.data.friendDetailInfo.raw_nickname || this.data.friendDetailInfo.nickname;
+        nextData.friendDetailInfo = {
+          ...this.data.friendDetailInfo,
+          raw_nickname: rawName,
+          remark: savedRemark,
+          nickname: savedRemark || rawName
+        };
+      }
+
+      this.setData(nextData);
+      wx.showToast({ title: savedRemark ? '备注已保存' : '已清除备注', icon: 'success', duration: 900 });
+    }).catch(() => {}).finally(() => {
+      this._savingRemark = false;
+    });
   },
 
   goToCoRoom: function (e) {
