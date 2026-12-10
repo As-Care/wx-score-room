@@ -207,13 +207,17 @@ test('代虚拟牌友缴满茶水后可重试，撤销及结算后的旧编号�
   assert.equal((await request('score', { ...tea, to_user_id: tea.from_user_id, deduct_tea: true })).code, 0);
   assert.deepEqual(await scoreState(211), { version: 4, tea: 1, count: 2, scores: [0, 3, -4] });
   assert.equal((await request('score', { ...gift, from_user_id: 1 })).code, 409);
-  const transaction = await db.prepare('SELECT id FROM transactions WHERE room_id = 211 AND to_user_id = 0').first();
-  assert.equal((await request('undo', { room_id: 211, transaction_id: transaction.id })).code, 0);
-  assert.equal((await request('score', tea)).code, 0);
-  assert.deepEqual(await scoreState(211), { version: 5, tea: 0, count: 2, scores: [0, 3, -3] });
-  assert.equal((await request('settle', { room_id: 211 })).code, 0);
+  const giftTx = await db.prepare('SELECT id FROM transactions WHERE room_id = 211 AND to_user_id = 2').first();
+  const teaTx = await db.prepare('SELECT id FROM transactions WHERE room_id = 211 AND to_user_id = 0').first();
+  // 房主不可越权撤销他人记分或代缴茶水；收分方本人可撤销给自己的记分
+  assert.equal((await request('undo', { room_id: 211, transaction_id: teaTx.id }, 1)).code, 403);
+  assert.equal((await request('undo', { room_id: 211, transaction_id: giftTx.id }, 1)).code, 403);
+  assert.equal((await request('undo', { room_id: 211, transaction_id: giftTx.id }, 2)).code, 0);
   assert.equal((await request('score', gift)).code, 0);
-  assert.deepEqual(await scoreState(211), { version: 6, tea: 0, count: 2, scores: [0, 3, -3] });
+  assert.deepEqual(await scoreState(211), { version: 5, tea: 1, count: 2, scores: [0, 0, -1] });
+  assert.equal((await request('settle', { room_id: 211 })).code, 0);
+  assert.equal((await request('score', tea)).code, 0);
+  assert.deepEqual(await scoreState(211), { version: 6, tea: 1, count: 2, scores: [0, 0, -1] });
 });
 
 test('没有设置茶水上限时，历史茶水余额为负也不会生成新流水', async () => {
@@ -266,7 +270,9 @@ test('撤销中途失败全部回滚，同时重试只回滚一次', async () =>
   await room(21, [1, 2]);
   assert.equal((await request('score', { room_id: 21, amount: 8.55, to_user_id: 2, deduct_tea: true })).code, 0);
   const id = await db.prepare('SELECT id FROM transactions WHERE room_id = 21').first('id');
-  const undo = () => request('undo', { room_id: 21, transaction_id: id });
+  // 出分方兼房主（1）不可撤销，仅收分方本人（2）可撤销
+  assert.equal((await request('undo', { room_id: 21, transaction_id: id }, 1)).code, 403);
+  const undo = () => request('undo', { room_id: 21, transaction_id: id }, 2);
   const state = () => db.prepare(`SELECT t.is_undone, r.accumulated_tea_money, r.version, a.score AS payer, b.score AS recipient
     FROM transactions t JOIN rooms r ON r.id = t.room_id
     JOIN room_users a ON a.room_id = r.id AND a.user_id = t.from_user_id
@@ -280,6 +286,29 @@ test('撤销中途失败全部回滚，同时重试只回滚一次', async () =>
   const outcomes = await Promise.all([undo(), undo()]);
   assert.equal(outcomes.filter(r => r.code === 0).length, 1);
   assert.deepEqual(await state(), { is_undone: 1, accumulated_tea_money: 0, version: 3, payer: 0, recipient: 0 });
+});
+
+test('撤销权限严格限制：普通记分仅收分方可撤、纯茶水仅缴纳人可撤、房主无特权且结算后禁止撤销', async () => {
+  await room(22, [1, 2, 3]);
+  // 2 给 3 记分：房主(1)和出分方(2)均不可撤，仅收分方(3)可撤
+  assert.equal((await request('score', { room_id: 22, amount: 10, to_user_id: 3 }, 2)).code, 0);
+  const transferTx = await db.prepare('SELECT id FROM transactions WHERE room_id = 22 AND to_user_id = 3').first('id');
+  assert.equal((await request('undo', { room_id: 22, transaction_id: transferTx }, 1)).code, 403);
+  assert.equal((await request('undo', { room_id: 22, transaction_id: transferTx }, 2)).code, 403);
+  assert.equal((await request('undo', { room_id: 22, transaction_id: transferTx }, 3)).code, 0);
+
+  // 2 纯缴茶水：房主(1)和旁人(3)均不可撤，仅缴纳人(2)可撤
+  assert.equal((await request('score', { room_id: 22, amount: 1, to_user_id: 0 }, 2)).code, 0);
+  const teaTx = await db.prepare('SELECT id FROM transactions WHERE room_id = 22 AND to_user_id = 0').first('id');
+  assert.equal((await request('undo', { room_id: 22, transaction_id: teaTx }, 1)).code, 403);
+  assert.equal((await request('undo', { room_id: 22, transaction_id: teaTx }, 3)).code, 403);
+  assert.equal((await request('undo', { room_id: 22, transaction_id: teaTx }, 2)).code, 0);
+
+  // 结算后即使收分方本人也不可撤销
+  assert.equal((await request('score', { room_id: 22, amount: 5, to_user_id: 3 }, 2)).code, 0);
+  const finalTx = await db.prepare('SELECT id FROM transactions WHERE room_id = 22 AND is_undone = 0').first('id');
+  assert.equal((await request('settle', { room_id: 22 }, 1)).code, 0);
+  assert.equal((await request('undo', { room_id: 22, transaction_id: finalTx }, 3)).code, 403);
 });
 
 test('清理精确匹配本房的虚拟牌友，同前缀房间仍可正常使用', async () => {

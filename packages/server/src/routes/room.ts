@@ -502,13 +502,12 @@ roomRoutes.post('/api/room/undo', async (c) => {
       return jsonErr(400, '缺少有效的房间或交易参数');
     }
 
-    const [tx, room] = await Promise.all([
-      c.env.DB
-        .prepare('SELECT * FROM transactions WHERE id = ? AND room_id = ?')
-        .bind(transactionId, roomId)
-        .first<any>(),
-      c.env.DB.prepare('SELECT * FROM rooms WHERE id = ?').bind(roomId).first<RoomRow>()
+    const [txRes, roomRes] = await c.env.DB.batch<any>([
+      c.env.DB.prepare('SELECT * FROM transactions WHERE id = ? AND room_id = ?').bind(transactionId, roomId),
+      c.env.DB.prepare('SELECT * FROM rooms WHERE id = ?').bind(roomId)
     ]);
+    const tx = txRes.results[0];
+    const room = roomRes.results[0] as RoomRow | undefined;
 
     if (!room) {
       return jsonErr(404, '房间不存在');
@@ -523,13 +522,12 @@ roomRoutes.post('/api/room/undo', async (c) => {
       return jsonErr(400, '该交易记录已被撤销');
     }
 
-    // 权限校验：普通交易仅收款人或房主可撤销；纯交茶水仅缴纳人或房主可撤销
-    const isOwner = room.owner_id === user.id;
+    // 权限校验：普通记分仅收分方本人可撤销；纯缴茶水仅缴纳人本人可撤销（不允许房主代撤销）
     const isPureTeaTx = !tx.to_user_id || tx.to_user_id === 0;
-    const hasPermission = isOwner || (isPureTeaTx ? tx.from_user_id === user.id : tx.to_user_id === user.id);
+    const hasPermission = isPureTeaTx ? tx.from_user_id === user.id : tx.to_user_id === user.id;
 
     if (!hasPermission) {
-      return jsonErr(403, '仅收款人或房主可撤销该笔记录');
+      return jsonErr(403, isPureTeaTx ? '仅茶水缴纳人本人可撤销该笔记录' : '仅收分方本人可撤销该笔记录');
     }
 
     const undone = await undoScore(c.env.DB, roomId, transactionId, user.id);

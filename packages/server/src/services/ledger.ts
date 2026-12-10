@@ -32,7 +32,7 @@ const undoEntry = `
            ROUND(t.amount, 2) AS amount, ROUND(COALESCE(t.tea_deducted, 0), 2) AS tea_deducted
     FROM transactions t JOIN rooms r ON r.id = t.room_id
     WHERE t.id = ?1 AND r.id = ?2 AND r.status = 0 AND t.is_undone = 0
-      AND (r.owner_id = ?3 OR (CASE WHEN t.to_user_id = 0 THEN t.from_user_id ELSE t.to_user_id END) = ?3)
+      AND (CASE WHEN t.to_user_id = 0 THEN t.from_user_id ELSE t.to_user_id END) = ?3
       AND EXISTS (SELECT 1 FROM room_users WHERE room_id = r.id AND user_id = t.from_user_id)
       AND (t.to_user_id = 0 OR EXISTS (SELECT 1 FROM room_users WHERE room_id = r.id AND user_id = t.to_user_id))
   )`;

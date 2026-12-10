@@ -13,7 +13,7 @@ Page({
     ready: false, readError: '', players: [], fromIndex: 0, toIndex: 1,
     pickerRole: '',
     editingName: false, editingId: null, draftName: '', canDeleteEditing: false, deleteDisabledTip: '',
-    amount: '', quickScores: ['5', '10', '20', '40', '80', '160', '240', '480'],
+    amount: '', quickScores: ['5', '10', '20', '40', '80', '160'],
     settlement: [], entries: [], entryCount: 0, historyPage: 0, historyPages: 0,
     settledSummary: null
   },
