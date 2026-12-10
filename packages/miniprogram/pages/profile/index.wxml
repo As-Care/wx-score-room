@@ -186,7 +186,7 @@
             </view>
           </view>
 
-          <view class="avatar-container-wrap" style="position: relative; margin-right: 24rpx;">
+          <view class="avatar-container-wrap" style="position: relative; margin-right: 16rpx;">
             <view class="friend-avatar-box flex-center" style="margin-right: 0;">
               <image class="friend-avatar" src="{{item.avatar_url}}" mode="aspectFill" wx:if="{{item.avatar_url}}"></image>
               <view class="friend-avatar-text flex-center" wx:else>{{item.nickname[0] || '?'}}</view>
@@ -212,7 +212,7 @@
             <text class="outcome-score {{item.net_score > 0 ? 'score-positive' : (item.net_score < 0 ? 'score-negative' : 'score-zero')}}" decode="{{true}}">{{item.net_score > 0 ? '+' + item.net_score : item.net_score}}&nbsp;分</text>
           </view>
 
-          <van-icon wx:if="{{!item.isMe}}" name="arrow" size="14px" color="#9fb2ae" style="margin-left: 10rpx;" />
+          <van-icon wx:if="{{!item.isMe}}" name="arrow" size="13px" color="#9fb2ae" style="margin-left: 6rpx; flex-shrink: 0;" />
         </view>
 
         <view class="empty-state flex-column flex-center" wx:if="{{friendsList.length === 0}}">
@@ -344,7 +344,7 @@
         label="好友备注"
         placeholder="输入备注名，留空可清除"
         value="{{inputRemarkValue}}"
-        maxlength="{{16}}"
+        maxlength="{{32}}"
         bind:change="onRemarkInput"
         input-align="right"
         adjust-position="{{false}}"

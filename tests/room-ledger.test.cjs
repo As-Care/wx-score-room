@@ -476,7 +476,7 @@ test('好友备注支持设置、修改、清空且按本人隔离，随 /me、/
   // 拒绝给自己、虚拟牌友或超长字符串设置备注
   assert.equal((await userPost('remark', { target_user_id: 1, remark: '自己' }, 1)).code, 400);
   assert.equal((await userPost('remark', { target_user_id: guest.data.user_id, remark: '虚拟' }, 1)).code, 404);
-  assert.equal((await userPost('remark', { target_user_id: 2, remark: '字'.repeat(17) }, 1)).code, 400);
+  assert.equal((await userPost('remark', { target_user_id: 2, remark: '字'.repeat(33) }, 1)).code, 400);
 
   // 用户 1 给用户 2 设备注；用户 2 看不到用户 1 的备注
   assert.deepEqual((await userPost('remark', { target_user_id: 2, remark: ' 阿强(公司) ' }, 1)).data, {

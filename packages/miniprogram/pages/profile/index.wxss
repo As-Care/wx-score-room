@@ -269,22 +269,22 @@
 
 /* 战友榜单样式 */
 .friend-stat-card {
-  margin-bottom: 24rpx;
-  padding: 30rpx 24rpx 30rpx;
+  margin: 0 30rpx 24rpx;
+  padding: 26rpx 18rpx 26rpx 14rpx;
 }
 
 /* 战友排行榜绝对序号样式 */
 .friend-rank-box {
-  width: 50rpx;
-  margin-right: 18rpx;
+  width: 42rpx;
+  margin-right: 12rpx;
   flex-shrink: 0;
 }
 
 .friend-rank-num {
-  width: 42rpx;
-  height: 42rpx;
+  width: 38rpx;
+  height: 38rpx;
   border-radius: 50%;
-  font-size: 24rpx;
+  font-size: 22rpx;
   font-weight: bold;
   display: flex;
   align-items: center;
@@ -315,13 +315,13 @@
 }
 
 .friend-avatar-box {
-  width: 90rpx;
-  height: 90rpx;
+  width: 80rpx;
+  height: 80rpx;
   border-radius: 50%;
   overflow: hidden;
   border: 2px solid rgba(11, 155, 119, 0.25);
   background-color: rgba(0, 0, 0, 0.02);
-  margin-right: 24rpx;
+  margin-right: 16rpx;
 }
 
 .friend-avatar {
@@ -336,33 +336,41 @@
   border-radius: 50%;
   background: linear-gradient(135deg, #e6f2f0 0%, #b2ebd8 100%);
   color: var(--theme-color-green);
-  font-size: 36rpx;
+  font-size: 32rpx;
   font-weight: bold;
 }
 
 .friend-name {
-  font-size: 30rpx;
+  font-size: 26rpx;
   font-weight: bold;
   color: #1e2a27;
 }
 
 .friend-count {
-  font-size: 22rpx;
+  font-size: 21rpx;
   color: var(--text-secondary);
   margin-top: 6rpx;
+}
+
+.friend-outcome-box {
+  flex-shrink: 0;
+  margin-left: 10rpx;
 }
 
 .outcome-label {
   font-size: 20rpx;
   color: var(--text-secondary);
   text-align: right;
+  white-space: nowrap;
 }
 
 .outcome-score {
-  font-size: 36rpx;
+  font-size: 30rpx;
   font-weight: bold;
-  margin-top: 12rpx;
+  margin-top: 8rpx;
   text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 /* 统一分数配色 */
@@ -704,19 +712,19 @@
 
 /* 好友备注入口与弹窗样式 */
 .friend-name-row {
-  gap: 10rpx;
+  gap: 8rpx;
   min-width: 0;
 }
 
 .friend-remark-btn {
   flex-shrink: 0;
   gap: 4rpx;
-  padding: 4rpx 12rpx;
+  padding: 3rpx 10rpx;
   border-radius: 999rpx;
   background: rgba(0, 150, 199, 0.09);
   border: 1px solid rgba(0, 150, 199, 0.22);
   color: var(--theme-color-blue);
-  font-size: 20rpx;
+  font-size: 19rpx;
   font-weight: 600;
 }
 

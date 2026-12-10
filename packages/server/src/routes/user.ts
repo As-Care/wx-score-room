@@ -547,8 +547,8 @@ userRoutes.post('/api/user/remark', async (c) => {
     }
 
     const remark = typeof body.remark === 'string' ? body.remark.trim() : '';
-    if (remark.length > 16) {
-      return jsonErr(400, '好友备注最多 16 个字符');
+    if (remark.length > 32) {
+      return jsonErr(400, '好友备注最多 32 个字符');
     }
 
     const targetUser = await c.env.DB

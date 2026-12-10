@@ -425,8 +425,8 @@ Page({
     if (this._savingRemark || !this.data.remarkTarget) return;
     const targetUserId = this.data.remarkTarget.id;
     const remark = String(this.data.inputRemarkValue || '').trim();
-    if (remark.length > 16) {
-      wx.showToast({ title: '备注最多 16 个字符', icon: 'none' });
+    if (remark.length > 32) {
+      wx.showToast({ title: '备注最多 32 个字符', icon: 'none' });
       return;
     }
 

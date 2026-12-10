@@ -654,7 +654,7 @@
         label="好友备注"
         placeholder="输入备注名，留空可清除"
         value="{{inputRemarkValue}}"
-        maxlength="{{16}}"
+        maxlength="{{32}}"
         bind:change="onRemarkInput"
         input-align="right"
         adjust-position="{{false}}"
