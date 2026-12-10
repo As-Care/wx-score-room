@@ -7,6 +7,7 @@ import {
   deleteRoomCascade,
   fetchRoomFullState,
   getSystemConfigs,
+  invalidateSystemConfigsCache,
   singleEmptyRoom
 } from '../services/room';
 import type { AppEnv } from '../types';
@@ -218,7 +219,7 @@ adminRoutes.get('/api/admin/config', async (c) => {
   try {
     await authenticateAdmin(c.req.raw, c.env);
     await ensureSchema(c.env.DB);
-    const configs = await getSystemConfigs(c.env.DB);
+    const configs = await getSystemConfigs(c.env.DB, { bypassCache: true });
     return jsonOk(configs);
   } catch (err) {
     return handleRouteError(err, '获取系统配置失败');
@@ -293,6 +294,7 @@ adminRoutes.post('/api/admin/config', async (c) => {
 
     if (statements.length > 0) {
       await c.env.DB.batch(statements);
+      invalidateSystemConfigsCache(c.env.DB);
     }
 
     return jsonOk({ success: true });

@@ -10,14 +10,14 @@ export class AppError extends Error {
   }
 }
 
-export const jsonOk = <T>(data: T): Response => {
+export const jsonOk = <T>(data: T, cacheControl = 'no-store, no-cache, must-revalidate'): Response => {
   return new Response(
     JSON.stringify({ code: 0, message: 'success', data }),
     {
       status: 200,
       headers: {
         'Content-Type': 'application/json; charset=utf-8',
-        'Cache-Control': 'no-store, no-cache, must-revalidate'
+        'Cache-Control': cacheControl
       }
     }
   );

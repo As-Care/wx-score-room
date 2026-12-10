@@ -30,6 +30,22 @@ const ROOM_CODE_REGEX = /^[A-Z0-9]{6}$/;
 
 export const roomRoutes = new Hono<AppEnv>();
 
+/**
+ * 异步触发 Durable Object 房间广播，避免阻塞当前接口的 HTTP 200 返回（大幅降低记分/撤销响应耗时）
+ */
+function scheduleBroadcast(
+  c: { executionCtx?: ExecutionContext },
+  roomId: number,
+  roomDo: DurableObjectNamespace
+): void {
+  const task = broadcastRoomUpdate(roomId, roomDo);
+  if (c.executionCtx?.waitUntil) {
+    c.executionCtx.waitUntil(task);
+  } else {
+    task.catch((e) => console.error('异步广播房间更新失败', e));
+  }
+}
+
 // 1. 微信小程序码生成与 R2 缓存接口 (修复 catch 作用域并增加 access_token 缓存)
 roomRoutes.get('/api/room/qrcode', async (c) => {
   const roomCode = (c.req.query('room_code') || '').trim().toUpperCase();
@@ -99,10 +115,12 @@ roomRoutes.get('/api/room/qrcode', async (c) => {
 roomRoutes.post('/api/room/create', async (c) => {
   try {
     await ensureSchema(c.env.DB);
-    const user = await authenticateUser(c.req.raw, c.env);
-    const body = await c.req.json().catch(() => ({} as Record<string, unknown>));
+    const [user, configs, body] = await Promise.all([
+      authenticateUser(c.req.raw, c.env),
+      getSystemConfigs(c.env.DB),
+      c.req.json().catch(() => ({} as Record<string, unknown>))
+    ]);
 
-    const configs = await getSystemConfigs(c.env.DB);
     if (configs.maintenance_mode === '1') {
       return jsonErr(403, '系统处于维护中，暂停创建房间！');
     }
@@ -247,10 +265,12 @@ roomRoutes.post('/api/room/create', async (c) => {
 roomRoutes.post('/api/room/join', async (c) => {
   try {
     await ensureSchema(c.env.DB);
-    const user = await authenticateUser(c.req.raw, c.env);
-    const body = await c.req.json().catch(() => ({} as Record<string, unknown>));
+    const [user, configs, body] = await Promise.all([
+      authenticateUser(c.req.raw, c.env),
+      getSystemConfigs(c.env.DB),
+      c.req.json().catch(() => ({} as Record<string, unknown>))
+    ]);
 
-    const configs = await getSystemConfigs(c.env.DB);
     if (configs.maintenance_mode === '1') {
       return jsonErr(403, '系统处于维护中，暂停加入房间！');
     }
@@ -310,7 +330,7 @@ roomRoutes.post('/api/room/join', async (c) => {
           .bind(room.id, user.id).first();
         if (!existing) return jsonErr(409, '房间已结算或已被释放');
       }
-      await broadcastRoomUpdate(room.id, c.env.ROOM_DO);
+      scheduleBroadcast(c, room.id, c.env.ROOM_DO);
     }
 
     return jsonOk(room);
@@ -371,7 +391,7 @@ roomRoutes.post('/api/room/set-tea', async (c) => {
       .run();
     if (!updated.meta.changes) return jsonErr(409, '房间已结算，或茶水上限低于当前已收分值');
 
-    await broadcastRoomUpdate(roomId, c.env.ROOM_DO);
+    scheduleBroadcast(c, roomId, c.env.ROOM_DO);
     return jsonOk({ status: 'ok' });
   } catch (err) {
     return handleRouteError(err, '设置茶水失败');
@@ -412,7 +432,7 @@ roomRoutes.post('/api/room/score', async (c) => {
     const result = await recordScore(c.env.DB, roomId, user.id, fromUserId, isPureTea ? 0 : rawToUserId,
       amount, deductTea, requestId ?? null);
     if (result === 'conflict') return jsonErr(409, '这笔记分编号已用于其他内容，请核对账单');
-    if (result === 'recorded') await broadcastRoomUpdate(roomId, c.env.ROOM_DO);
+    if (result === 'recorded') scheduleBroadcast(c, roomId, c.env.ROOM_DO);
     if (result === 'recorded' || result === 'replayed') return jsonOk({ status: 'ok' });
 
     // 已提交的重试上面直接成功。只有未入账的新请求才按当前房间状态解释失败原因。
@@ -515,7 +535,7 @@ roomRoutes.post('/api/room/undo', async (c) => {
     const undone = await undoScore(c.env.DB, roomId, transactionId, user.id);
     if (!undone) return jsonErr(409, '该笔记分已撤销或房间状态已变更，请刷新查看');
 
-    await broadcastRoomUpdate(roomId, c.env.ROOM_DO);
+    scheduleBroadcast(c, roomId, c.env.ROOM_DO);
 
     return jsonOk({ status: 'ok' });
   } catch (err) {
@@ -653,11 +673,7 @@ roomRoutes.post('/api/room/settle', async (c) => {
       return jsonErr(409, '房间状态已变更，请刷新后重试');
     }
 
-    if (c.executionCtx?.waitUntil) {
-      c.executionCtx.waitUntil(broadcastRoomUpdate(roomId, c.env.ROOM_DO));
-    } else {
-      broadcastRoomUpdate(roomId, c.env.ROOM_DO).catch((e) => console.error('广播结算通知失败', e));
-    }
+    scheduleBroadcast(c, roomId, c.env.ROOM_DO);
 
     return jsonOk({ status: 'ok' });
   } catch (err) {
@@ -781,7 +797,7 @@ roomRoutes.post('/api/room/guest/add', async (c) => {
       c.env.DB.prepare('UPDATE rooms SET version = version + 1 WHERE id = ?').bind(roomId)
     ]);
 
-    await broadcastRoomUpdate(roomId, c.env.ROOM_DO);
+    scheduleBroadcast(c, roomId, c.env.ROOM_DO);
 
     return jsonOk({
       user_id: guestUserId,
@@ -849,7 +865,7 @@ roomRoutes.post('/api/room/guest/rename', async (c) => {
       c.env.DB.prepare('UPDATE rooms SET version = version + 1 WHERE id = ?').bind(roomId)
     ]);
 
-    await broadcastRoomUpdate(roomId, c.env.ROOM_DO);
+    scheduleBroadcast(c, roomId, c.env.ROOM_DO);
     return jsonOk({ success: true, user_id: targetUserId, nickname });
   } catch (err) {
     return handleRouteError(err, '修改虚拟牌友昵称失败');
@@ -919,7 +935,7 @@ roomRoutes.post('/api/room/leave', async (c) => {
       return jsonErr(409, '房间成员或记分记录已变更，请刷新后重试');
     }
 
-    await broadcastRoomUpdate(roomId, c.env.ROOM_DO);
+    scheduleBroadcast(c, roomId, c.env.ROOM_DO);
     return jsonOk({ success: true });
   } catch (err) {
     return handleRouteError(err, '退出房间失败');
@@ -980,7 +996,7 @@ roomRoutes.post('/api/room/kick', async (c) => {
     if (!await removeIdleMember(c.env.DB, roomId, targetUserId, user.id)) {
       return jsonErr(409, '房间成员或记分记录已变更，请刷新后重试');
     }
-    await broadcastRoomUpdate(roomId, c.env.ROOM_DO);
+    scheduleBroadcast(c, roomId, c.env.ROOM_DO);
 
     return jsonOk({ success: true });
   } catch (err) {
@@ -1042,7 +1058,7 @@ roomRoutes.post('/api/room/transfer-owner', async (c) => {
       return jsonErr(409, '房主状态已变更，请刷新重试');
     }
 
-    await broadcastRoomUpdate(roomId, c.env.ROOM_DO);
+    scheduleBroadcast(c, roomId, c.env.ROOM_DO);
     return jsonOk({ success: true, new_owner_id: targetUserId, new_owner_nickname: targetMember.nickname });
   } catch (err) {
     return handleRouteError(err, '转让房主失败');

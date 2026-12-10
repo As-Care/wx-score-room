@@ -51,10 +51,25 @@ export function parseTimeoutMinutes(configs: SystemConfigMap): {
   return { singleExpireMinutes, multiAutoSettleMinutes };
 }
 
+const SYSTEM_CONFIG_CACHE_TTL_MS = 30_000;
+const systemConfigCache = new WeakMap<D1Database, { data: SystemConfigMap; expiresAt: number }>();
+
+export function invalidateSystemConfigsCache(db: D1Database): void {
+  systemConfigCache.delete(db);
+}
+
 /**
- * 统一读取系统配置
+ * 统一读取系统配置（Worker 进程内 30 秒缓存，避免高频接口重复查库）
  */
-export async function getSystemConfigs(db: D1Database): Promise<SystemConfigMap> {
+export async function getSystemConfigs(db: D1Database, options?: { bypassCache?: boolean }): Promise<SystemConfigMap> {
+  const now = Date.now();
+  if (!options?.bypassCache) {
+    const cached = systemConfigCache.get(db);
+    if (cached && cached.expiresAt > now) {
+      return { ...cached.data };
+    }
+  }
+
   const res = await db.prepare('SELECT key, value FROM system_configs').all<{ key: string; value: string }>();
   const configs: SystemConfigMap = {
     announcement: '',
@@ -75,7 +90,9 @@ export async function getSystemConfigs(db: D1Database): Promise<SystemConfigMap>
       configs[row.key] = row.value ?? '';
     }
   }
-  return configs;
+
+  systemConfigCache.set(db, { data: configs, expiresAt: now + SYSTEM_CONFIG_CACHE_TTL_MS });
+  return { ...configs };
 }
 
 /**

@@ -87,17 +87,19 @@ userRoutes.post('/api/user/login', async (c) => {
   }
 });
 
-// 2. 获取当前登录用户信息（附带当前进行中房间摘要，自动排除已超 30 分钟的单人过期空房）
+// 2. 获取当前登录用户信息（附带当前进行中房间摘要及公开配置，并发读取减少 D1 串行往返）
 userRoutes.get('/api/user/me', async (c) => {
   try {
     await ensureSchema(c.env.DB);
-    const user = await authenticateUser(c.req.raw, c.env);
+    const [user, configs] = await Promise.all([
+      authenticateUser(c.req.raw, c.env),
+      getSystemConfigs(c.env.DB)
+    ]);
 
     if (c.executionCtx?.waitUntil) {
       c.executionCtx.waitUntil(cleanupExpiredRooms(c.env.DB).catch((e) => console.error('被动清理过期房间失败', e)));
     }
 
-    const configs = await getSystemConfigs(c.env.DB);
     const { singleExpireMinutes } = parseTimeoutMinutes(configs);
 
     const activeRoom = await c.env.DB
@@ -121,6 +123,10 @@ userRoutes.get('/api/user/me', async (c) => {
 
     return jsonOk({
       ...user,
+      config: {
+        announcement: configs.announcement,
+        maintenance_mode: parseInt(configs.maintenance_mode || '0', 10) || 0
+      },
       active_room: activeRoom
         ? {
             id: activeRoom.id,
@@ -489,15 +495,18 @@ userRoutes.get('/api/user/friend-detail', async (c) => {
   }
 });
 
-// 7. 获取系统公开配置 (小程序端免登录)
+// 7. 获取系统公开配置 (小程序端免登录，支持边缘短缓存 60 秒)
 userRoutes.get('/api/config', async (c) => {
   try {
     await ensureSchema(c.env.DB);
     const configs = await getSystemConfigs(c.env.DB);
-    return jsonOk({
-      announcement: configs.announcement,
-      maintenance_mode: parseInt(configs.maintenance_mode || '0', 10) || 0
-    });
+    return jsonOk(
+      {
+        announcement: configs.announcement,
+        maintenance_mode: parseInt(configs.maintenance_mode || '0', 10) || 0
+      },
+      'public, max-age=30, s-maxage=60'
+    );
   } catch (err) {
     if (err instanceof AppError) {
       return handleRouteError(err);
