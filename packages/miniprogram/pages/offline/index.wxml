@@ -27,7 +27,7 @@
         </view>
 
         <view class="players {{players.length === 3 ? 'players-trio' : ''}} {{scoreSize}}">
-          <view wx:for="{{players}}" wx:key="id" class="player-tile seat-{{index % 4}}">
+          <view wx:for="{{players}}" wx:key="id" class="player-tile seat-{{index % 4}} {{editingName && editingId === item.id ? 'player-tile-editing' : ''}}">
             <button class="book-button name-button" data-id="{{item.id}}" bindtap="editName" aria-label="修改{{item.name}}的名字">
               <view class="seat-mark"></view>
               <text class="player-name">{{item.name}}</text>
