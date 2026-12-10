@@ -23,7 +23,6 @@ Page({
   },
 
   _submitting: false,
-  _isFirstShow: true,
 
   onLoad: function (options) {
     const theme = app.globalData.theme || 'light';
@@ -35,9 +34,7 @@ Page({
       nickname: cachedUser?.nickname || ''
     });
 
-    this.initUserSession().then(() => {
-      this.checkShareOptions(options || {});
-    });
+    this._launchOptions = options || {};
   },
 
   onResize: function () {
@@ -45,15 +42,63 @@ Page({
   },
 
   onShow: function () {
+    this._visible = true;
+    this._openingOffline = false;
     const theme = app.globalData.theme || 'light';
     this.setData({ ...app.getNavigationLayout(), theme });
     app.applySystemTheme(theme);
-    this.fetchSystemConfig();
-    if (this._isFirstShow) {
-      this._isFirstShow = false;
-      return;
+
+    const canAutoSync = () => this._visible && !this._openingOffline;
+    const syncHome = (networkType) => {
+      if (!canAutoSync()) return;
+      if (networkType === 'none') {
+        this.showLaunchInvitation();
+        return;
+      }
+      this.fetchSystemConfig();
+      this.initUserSession(canAutoSync).then(() => this.showLaunchInvitation());
+    };
+    if (typeof wx.getNetworkType === 'function') {
+      wx.getNetworkType({
+        success: ({ networkType }) => syncHome(networkType),
+        fail: () => syncHome()
+      });
+    } else {
+      syncHome();
     }
-    this.initUserSession();
+  },
+
+  onHide: function () {
+    this._visible = false;
+  },
+
+  onUnload: function () {
+    this._visible = false;
+  },
+
+  showLaunchInvitation: function () {
+    if (!this._visible || this._openingOffline || !this._launchOptions) return;
+    const options = this._launchOptions;
+    this._launchOptions = null;
+    this.checkShareOptions(options);
+  },
+
+  goToOfflineLedger: function () {
+    if (this._openingOffline) return;
+    this._openingOffline = true;
+    wx.navigateTo({
+      url: '/pages/offline/index',
+      fail: () => { this._openingOffline = false; }
+    });
+  },
+
+  goToOfflineHistory: function () {
+    if (this._openingOffline) return;
+    this._openingOffline = true;
+    wx.navigateTo({
+      url: '/pages/offline-history/index',
+      fail: () => { this._openingOffline = false; }
+    });
   },
 
   onToggleTheme: function () {
@@ -145,12 +190,15 @@ Page({
     };
   },
 
-  initUserSession: function () {
+  initUserSession: function (canAutoSync) {
     if (this._sessionPromise) return this._sessionPromise;
 
     // 登录接口只返回基本资料，进行中房间由 /me 统一确认。
-    const fetchMe = () => app.request({ url: '/api/user/me', silent: true });
-    const loginAndFetchMe = () => this.executeFreshLogin().then(fetchMe);
+    const fetchMe = () => {
+      if (canAutoSync && !canAutoSync()) return Promise.reject(new Error('首页已隐藏'));
+      return app.request({ url: '/api/user/me', silent: true });
+    };
+    const loginAndFetchMe = () => this.executeFreshLogin(canAutoSync).then(fetchMe);
     const loadUser = app.globalData.token
       ? fetchMe().catch((err) => {
           if (err.code === 401) return loginAndFetchMe();
@@ -174,14 +222,15 @@ Page({
     return this._sessionPromise;
   },
 
-  executeFreshLogin: function () {
-    return app.login().catch((err) => {
+  executeFreshLogin: function (canAutoSync) {
+    return app.login('', canAutoSync).catch((err) => {
+      if (canAutoSync && !canAutoSync()) throw err;
       let isDevelop = false;
       try {
         isDevelop = wx.getAccountInfoSync()?.miniProgram?.envVersion === 'develop';
       } catch (e) {}
       if (isDevelop && !app.globalData.token && err.code !== 403) {
-        return app.login('test_' + Math.random().toString(36).substring(2, 8));
+        return app.login('test_' + Math.random().toString(36).substring(2, 8), canAutoSync);
       }
       throw err;
     });

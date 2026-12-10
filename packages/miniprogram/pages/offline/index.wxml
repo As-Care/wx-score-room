@@ -1,0 +1,182 @@
+<page-meta page-style="{{(pickerRole || settledSummary) ? 'overflow: hidden;' : ''}}" />
+<view class="page-container offline-page {{theme === 'dark' ? 'theme-dark' : ''}}">
+  <view class="custom-navbar" style="height: {{statusBarHeight + navBarHeight}}px; padding-top: {{statusBarHeight}}px; padding-right: {{navRightInset}}px;">
+    <view class="navbar-back" aria-role="button" aria-label="返回首页" bindtap="goBack"><van-icon name="arrow-left" /></view>
+    <view class="navbar-title">离线记分本</view>
+    <include src="../../templates/daynight-switch.wxml" />
+  </view>
+
+  <view class="book-content" style="padding-top: {{statusBarHeight + navBarHeight}}px;">
+    <view wx:if="{{readError}}" class="book-card error-card">
+      <view class="section-title">无法打开本地记分本</view>
+      <view class="empty-line">{{readError}}</view>
+      <button class="book-button primary-button" bindtap="readBook">重新读取</button>
+    </view>
+    <block wx:elif="{{ready}}">
+      <view class="scoreboard">
+        <view class="cover-head">
+          <view class="cover-main">
+            <view class="cover-title-row">
+              <view class="cover-title">本局积分</view>
+              <button class="book-button cover-keep-btn" bindtap="resetKeepPlayers">清分重开</button>
+              <button class="book-button cover-reset-btn" bindtap="newBook">清空重开</button>
+            </view>
+            <view class="cover-meta"><van-icon name="lock" />仅存本机<text class="meta-divider">·</text>{{players.length}} 位玩家</view>
+          </view>
+          <button class="book-button add-player" bindtap="editName"><van-icon name="plus" /> 添加玩家</button>
+        </view>
+
+        <view class="players {{players.length === 3 ? 'players-trio' : ''}} {{scoreSize}}">
+          <view wx:for="{{players}}" wx:key="id" class="player-tile seat-{{index % 4}}">
+            <button class="book-button name-button" data-id="{{item.id}}" bindtap="editName" aria-label="修改{{item.name}}的名字">
+              <view class="seat-mark"></view>
+              <text class="player-name">{{item.name}}</text>
+              <van-icon class="edit-icon" name="edit" />
+            </button>
+            <view class="score-line {{item.score > 0 ? 'score-up' : (item.score < 0 ? 'score-down' : '')}}">
+              <text class="score">{{item.score > 0 ? '+' : ''}}{{item.score}}</text><text class="score-unit">分</text>
+            </view>
+          </view>
+        </view>
+
+        <view wx:if="{{editingName}}" class="name-editor">
+          <view class="field-label">{{editingId === null ? '新玩家名字' : '修改玩家名字'}}</view>
+          <view class="edit-row">
+            <input class="name-input" value="{{draftName}}" placeholder="输入玩家名" maxlength="16" focus confirm-type="done" bindinput="onNameInput" bindconfirm="saveName" />
+            <button class="book-button cancel-name" bindtap="cancelName">取消</button>
+            <button class="book-button save-name" bindtap="saveName">保存</button>
+          </view>
+        </view>
+      </view>
+
+      <view class="book-card compose-card">
+        <view class="section-head">
+          <view class="section-label"><view class="section-icon pencil-icon"><van-icon name="edit" /></view><text class="section-title">记一笔</text></view>
+        </view>
+        <view class="pair-row">
+          <view class="player-choice choice-from" data-role="from" bindtap="openPlayerPicker" aria-role="button" aria-label="选择减分玩家，当前为{{players[fromIndex].name}}">
+            <view class="choice-body">
+              <view class="field-label"><text class="role-sign">−</text>减分玩家</view>
+              <view class="choice-line"><text class="choice-name">{{players[fromIndex].name}}</text><van-icon name="arrow-down" /></view>
+            </view>
+          </view>
+          <button class="book-button swap-button" bindtap="swapPlayers" aria-label="互换加分和减分玩家"><van-icon name="exchange" /></button>
+          <view class="player-choice choice-to" data-role="to" bindtap="openPlayerPicker" aria-role="button" aria-label="选择加分玩家，当前为{{players[toIndex].name}}">
+            <view class="choice-body">
+              <view class="field-label"><text class="role-sign">+</text>加分玩家</view>
+              <view class="choice-line"><text class="choice-name">{{players[toIndex].name}}</text><van-icon name="arrow-down" /></view>
+            </view>
+          </view>
+        </view>
+        <view class="score-input-row">
+          <view class="amount-field">
+            <input class="amount-input" type="digit" value="{{amount}}" placeholder="输入分值" placeholder-class="amount-placeholder" aria-label="本笔分值" confirm-type="done" bindinput="onAmountInput" bindconfirm="record" />
+            <text class="amount-unit">分</text>
+          </view>
+          <button class="book-button primary-button" disabled="{{!amount}}" bindtap="record">确认记分</button>
+        </view>
+      </view>
+
+      <view class="book-card ledger-paper">
+        <view class="paper-section">
+          <view class="section-head">
+            <view class="section-label"><view class="section-icon settle-icon"><van-icon name="balance-list-o" /></view><text class="section-title">极简结算方案</text></view>
+            <button class="book-button settle-button" disabled="{{!entryCount}}" bindtap="settleBook"><van-icon name="checked" />结算本局</button>
+          </view>
+          <view wx:if="{{!settlement.length}}" class="empty-line">{{entryCount ? '所有玩家积分已打平' : '记分后自动生成结算方案'}}</view>
+          <view wx:for="{{settlement}}" wx:key="key" class="transfer-row settlement-row">
+            <view class="transfer-names"><text>{{item.from}}</text><text class="transfer-arrow">→</text><text>{{item.to}}</text></view>
+            <view class="transfer-amount">{{item.amount}}<text class="amount-unit">分</text></view>
+          </view>
+        </view>
+        <view class="paper-section history-section">
+          <view class="section-head">
+            <view class="section-label"><view class="section-icon history-icon"><van-icon name="orders-o" /></view><text class="section-title">记分流水</text><text class="entry-count">{{entryCount}} 笔</text></view>
+          </view>
+          <view wx:if="{{!entryCount}}" class="empty-line">暂无记分记录</view>
+          <view wx:for="{{entries}}" wx:key="id" class="transfer-row history-row">
+            <view class="history-marker"></view>
+            <view class="entry-body">
+              <view class="transfer-names"><text>{{item.from}}</text><text class="transfer-arrow">→</text><text>{{item.to}}</text></view>
+              <view class="entry-time">{{item.time}}</view>
+            </view>
+            <view class="entry-side">
+              <view class="transfer-amount">{{item.amount}}<text class="amount-unit">分</text></view>
+              <button class="book-button undo-button" data-id="{{item.id}}" bindtap="undo" aria-label="撤销 {{item.from}} 到 {{item.to}} {{item.amount}} 分">
+                <van-icon name="revoke" />撤销
+              </button>
+            </view>
+          </view>
+          <view wx:if="{{historyPages > 1}}" class="pager">
+            <button class="book-button pager-button" disabled="{{historyPage === 0}}" data-step="-1" bindtap="changePage">上一页</button>
+            <text>{{historyPage + 1}} / {{historyPages}}</text>
+            <button class="book-button pager-button" disabled="{{historyPage + 1 >= historyPages}}" data-step="1" bindtap="changePage">下一页</button>
+          </view>
+        </view>
+      </view>
+    </block>
+  </view>
+
+  <view wx:if="{{pickerRole}}" class="player-picker">
+    <view class="picker-scrim" bindtap="closePlayerPicker" aria-hidden="true"></view>
+    <view class="player-sheet {{pickerRole === 'to' ? 'picking-to' : ''}}" aria-role="dialog" aria-label="选择{{pickerRole === 'from' ? '减分' : '加分'}}玩家">
+      <view class="player-sheet-head">
+        <button class="book-button picker-cancel" bindtap="closePlayerPicker">取消</button>
+        <text class="section-title">选择{{pickerRole === 'from' ? '减分' : '加分'}}玩家</text>
+      </view>
+      <view class="player-tag-scroll">
+        <view class="player-tags" aria-role="radiogroup">
+          <button wx:for="{{players}}" wx:key="id" class="book-button player-tag {{index === (pickerRole === 'from' ? fromIndex : toIndex) ? 'tag-selected' : ''}}"
+            data-index="{{index}}" bindtap="selectPlayerTag" aria-role="radio" aria-checked="{{index === (pickerRole === 'from' ? fromIndex : toIndex)}}">
+            <text class="tag-name">{{item.name}}</text>
+            <view class="tag-mark" aria-hidden="true"><van-icon wx:if="{{index === (pickerRole === 'from' ? fromIndex : toIndex)}}" name="success" /></view>
+          </button>
+        </view>
+      </view>
+    </view>
+  </view>
+
+  <!-- 本局结算单弹窗 -->
+  <view wx:if="{{settledSummary}}" class="settle-modal">
+    <view class="picker-scrim" bindtap="closeSettledSummary" aria-hidden="true"></view>
+    <view class="settle-dialog" aria-role="dialog" aria-label="本局结算单">
+      <view class="settle-dialog-head">
+        <view>
+          <view class="settle-dialog-title">本局已结算存档</view>
+          <view class="settle-dialog-sub">{{settledSummary.settledTime}} · 共 {{settledSummary.entryCount}} 笔</view>
+        </view>
+        <button class="book-button settle-close-btn" bindtap="closeSettledSummary" aria-label="关闭"><van-icon name="cross" /></button>
+      </view>
+
+      <view class="settle-dialog-body">
+        <view class="settle-block">
+          <view class="settle-block-title">最终积分榜</view>
+          <view wx:for="{{settledSummary.players}}" wx:key="id" class="settle-rank-row">
+            <view class="settle-rank-left">
+              <text class="rank-badge rank-{{index < 3 ? index + 1 : 'other'}}">{{index + 1}}</text>
+              <text class="settle-player-name">{{item.name}}</text>
+            </view>
+            <text class="settle-player-score {{item.score > 0 ? 'score-up' : (item.score < 0 ? 'score-down' : '')}}">{{item.score > 0 ? '+' : ''}}{{item.score}} 分</text>
+          </view>
+        </view>
+
+        <view class="settle-block">
+          <view class="settle-block-title">极简对账方案</view>
+          <view wx:if="{{!settledSummary.settlement.length}}" class="settle-even-tip">所有玩家积分已打平</view>
+          <view wx:for="{{settledSummary.settlement}}" wx:key="key" class="transfer-row settlement-row">
+            <view class="transfer-names"><text>{{item.from}}</text><text class="transfer-arrow">→</text><text>{{item.to}}</text></view>
+            <view class="transfer-amount">{{item.amount}}<text class="amount-unit">分</text></view>
+          </view>
+        </view>
+
+        <view class="settle-next-tip">已保留玩家名单并清零积分，关闭即可继续下一局</view>
+      </view>
+
+      <view class="settle-dialog-actions">
+        <button class="book-button settle-secondary-btn" bindtap="copySettledBill"><van-icon name="description" />复制账单</button>
+        <button class="book-button settle-secondary-btn settle-history-btn" bindtap="goToOfflineHistory"><van-icon name="notes-o" />离线战绩</button>
+        <button class="book-button settle-confirm-btn" bindtap="closeSettledSummary">继续下一局</button>
+      </view>
+    </view>
+  </view>
+</view>

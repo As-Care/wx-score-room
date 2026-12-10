@@ -12,7 +12,7 @@ function load(relativePath, globals) {
   runInNewContext(source, { require: createRequire(file), ...globals }, { filename: file });
 }
 
-function createClient(pageName, wx = {}) {
+function createClient(pageName, wx = {}, getCurrentPages = () => []) {
   let app;
   let page;
   const runtime = {
@@ -20,7 +20,7 @@ function createClient(pageName, wx = {}) {
     hideLoading() {}, stopPullDownRefresh() {}, getAccountInfoSync: () => ({}),
     ...wx
   };
-  load('app.js', { App(value) { app = value; }, wx: runtime });
+  load('app.js', { App(value) { app = value; }, wx: runtime, getCurrentPages });
   load(`pages/${pageName}/index.js`, {
     getApp: () => app, wx: runtime, Page(value) { page = value; },
     setInterval, clearInterval, setTimeout, clearTimeout
@@ -97,6 +97,266 @@ test('离线启动保留凭证，恢复后两次点击建房只提交一次', as
   assert.equal(checks, 2);
   assert.equal(created, 1);
   assert.equal(navigations, 1);
+});
+
+test('首页无网络时跳过在线初始化，单机入口可直接打开，返回联网首页后照常查房', async () => {
+  let networkType = 'none';
+  const calls = [];
+  const routes = [];
+  const { app, page } = createClient('index', {
+    getNetworkType: options => options.success({ networkType }),
+    navigateTo: options => routes.push(options.url),
+    request(req) {
+      const path = new URL(req.url).pathname;
+      calls.push(path);
+      return respond(req, path === '/api/user/me' ? { ...user, active_room: { id: 9 } } : {});
+    }
+  });
+  app.globalData.token = 'cached';
+  page.onLoad({});
+  page.onShow();
+  page.goToOfflineLedger();
+  page.goToOfflineLedger();
+  assert.deepEqual(calls, []);
+  assert.deepEqual(routes, ['/pages/offline/index']);
+  page.onHide();
+  page.onShow();
+  page.goToOfflineHistory();
+  assert.deepEqual(routes, ['/pages/offline/index', '/pages/offline-history/index']);
+  page.onHide();
+  networkType = 'wifi';
+  page.onShow();
+  await new Promise(setImmediate);
+  assert.deepEqual(calls.sort(), ['/api/config', '/api/user/me']);
+  assert.equal(page.data.activeRoom.id, 9);
+});
+
+test('经过弱网首页进入本地记分本，后台登录不遮挡，迟到的封禁响应只清理在线凭证', async () => {
+  let route = 'pages/index/index';
+  let loginRequest;
+  const events = [];
+  const { app, page } = createClient('index', {
+    getNetworkType: options => options.success({ networkType: 'wifi' }),
+    login: options => options.success({ code: 'wx-code' }),
+    showLoading: () => events.push('loading'),
+    showModal: () => events.push('modal'),
+    reLaunch: () => events.push('redirect'),
+    request(req) {
+      if (req.url.endsWith('/config')) return respond(req, {});
+      loginRequest = req;
+    },
+    navigateTo: options => { route = options.url.slice(1); }
+  }, () => [{ route }]);
+  page.onLoad({});
+  page.onShow();
+  assert.ok(loginRequest.url.endsWith('/api/user/login'));
+  page.goToOfflineLedger();
+  page.onHide();
+  loginRequest.success({ statusCode: 403, data: {} });
+  await new Promise(setImmediate);
+  assert.equal(route, 'pages/offline/index');
+  assert.equal(app.globalData.token, '');
+  assert.deepEqual(events, []);
+});
+
+test('选择单机后，首页尚未完成的登录流程不再发起后续请求', async () => {
+  for (const leaveAfterLoginRequest of [false, true]) {
+    const paths = [];
+    let wxLogin;
+    let workerLogin;
+    const { page } = createClient('index', {
+      login: options => { wxLogin = options; },
+      request(req) {
+        const path = new URL(req.url).pathname;
+        paths.push(path);
+        if (path === '/api/user/login') workerLogin = req;
+        else respond(req, {});
+      },
+      navigateTo() {}
+    });
+    page.onLoad({});
+    page.onShow();
+    if (leaveAfterLoginRequest) wxLogin.success({ code: 'wx-code' });
+    page.goToOfflineLedger();
+    page.onHide();
+    const before = [...paths];
+    if (leaveAfterLoginRequest) respond(workerLogin, { token: 'fresh', user });
+    else wxLogin.success({ code: 'wx-code' });
+    await new Promise(setImmediate);
+    assert.deepEqual(paths, before);
+  }
+});
+
+test('离线玩家标签点击后立即切换并关闭，选对侧玩家时互换双方，取消保留原选择', () => {
+  const { page } = createClient('offline', { getStorageSync: () => '' });
+  const target = dataset => ({ currentTarget: { dataset } });
+  const pair = () => [page.data.fromIndex, page.data.toIndex];
+  page.onLoad();
+  page.onAmountInput({ detail: { value: '2.75' } });
+
+  page.openPlayerPicker(target({ role: 'to' }));
+  assert.equal(page.data.pickerRole, 'to');
+  page.closePlayerPicker();
+  assert.equal(page.data.pickerRole, '');
+  assert.deepEqual(pair(), [0, 1]);
+  assert.equal(page.data.amount, '2.75');
+
+  page.openPlayerPicker(target({ role: 'to' }));
+  page.selectPlayerTag(target({ index: 0 }));
+  assert.equal(page.data.pickerRole, '');
+  assert.deepEqual(pair(), [1, 0]);
+  assert.equal(page.data.amount, '2.75');
+
+  page.openPlayerPicker(target({ role: 'from' }));
+  page.selectPlayerTag(target({ index: 0 }));
+  assert.equal(page.data.pickerRole, '');
+  assert.deepEqual(pair(), [0, 1]);
+  assert.equal(page.data.amount, '2.75');
+});
+
+test('单机页三人记分、重进、撤销和重开都只读写本机；写入失败时可原样重试', () => {
+  const storage = new Map();
+  let failWrite = false;
+  let confirm = false;
+  const errors = [];
+  const runtime = {
+    getStorageSync: key => structuredClone(storage.get(key)),
+    setStorageSync(key, value) {
+      if (failWrite) throw new Error('storage full');
+      storage.set(key, structuredClone(value));
+    },
+    showModal(options) {
+      if (options.showCancel === false) errors.push(options.title);
+      options.success?.({ confirm });
+      options.complete?.();
+    }
+  };
+  const open = () => {
+    const { page } = createClient('offline', runtime);
+    page.onLoad();
+    page.onShow();
+    assert.equal(page.data.ready, true);
+    return page;
+  };
+  const input = value => ({ detail: { value } });
+  const target = dataset => ({ currentTarget: { dataset } });
+  const score = (page, amount) => { page.onAmountInput(input(amount)); page.record(); };
+  const balances = page => Array.from(page.data.players, p => p.score);
+
+  let page = open();
+  page.editName(target({ id: 1 }));
+  page.onNameInput(input('小明'));
+  page.saveName();
+  page.editName(target({}));
+  page.onNameInput(input('小红'));
+  page.saveName();
+  score(page, '6.75');
+  page.openPlayerPicker(target({ role: 'to' }));
+  page.selectPlayerTag(target({ index: 2 }));
+  page.openPlayerPicker(target({ role: 'from' }));
+  page.selectPlayerTag(target({ index: 1 }));
+  failWrite = true;
+  score(page, '6.75');
+  assert.deepEqual(errors, ['未能保存']);
+  assert.equal(page.data.amount, '6.75');
+  assert.deepEqual(balances(page), [-6.75, 6.75, 0]);
+  failWrite = false;
+  page.record();
+  page = open();
+  assert.deepEqual(balances(page), [-6.75, 0, 6.75]);
+  assert.equal(page.data.settlement.length, 1);
+  const { from, to, amount } = page.data.settlement[0];
+  assert.deepEqual([from, to, amount], ['小明', '小红', 6.75]);
+  assert.deepEqual(Array.from(page.data.entries, e => e.id), [2, 1]);
+  // 取消撤销第一笔不改变账本，确认后精确撤销第一笔（非最后一笔）
+  page.undo(target({ id: 1 }));
+  assert.equal(page.data.entryCount, 2);
+  confirm = true;
+  page.undo(target({ id: 1 }));
+  assert.deepEqual(balances(open()), [0, -6.75, 6.75]);
+  assert.deepEqual(Array.from(open().data.entries, e => e.id), [2]);
+
+  // 结算本局：归档到离线战绩、弹出结算单，并保留当前三位玩家清零积分
+  let copied = '';
+  const clipboardRuntime = {
+    ...runtime,
+    setClipboardData: ({ data, success }) => { copied = data; success?.(); }
+  };
+  const settledPage = createClient('offline', clipboardRuntime).page;
+  settledPage.onLoad();
+  settledPage.settleBook();
+  assert.ok(settledPage.data.settledSummary);
+  assert.equal(settledPage.data.settledSummary.entryCount, 1);
+  assert.deepEqual(Array.from(settledPage.data.players, p => [p.name, p.score]), [['小明', 0], ['玩家2', 0], ['小红', 0]]);
+  settledPage.copySettledBill();
+  assert.match(copied, /玩家2 → 小红：6\.75 分/);
+
+  // 独立离线战绩页可断网读取、查看详情、复制、原班再来一局并删除
+  const navLog = [];
+  let modalCalls = 0;
+  const historyRuntime = {
+    ...clipboardRuntime,
+    navigateTo: ({ url }) => navLog.push(`to:${url}`),
+    navigateBack: () => navLog.push('back'),
+    showModal(options) {
+      modalCalls++;
+      return runtime.showModal(options);
+    }
+  };
+  const historyPage = createClient('offline-history', historyRuntime).page;
+  historyPage.onLoad();
+  historyPage.onShow();
+  assert.equal(historyPage.data.records.length, 1);
+  assert.equal(historyPage.data.totalEntries, 1);
+  const recordId = historyPage.data.records[0].id;
+  historyPage.openDetail(target({ id: recordId }));
+  assert.equal(historyPage.data.detailRecord.id, recordId);
+  copied = '';
+  historyPage.copyBill(target({ id: recordId }));
+  assert.match(copied, /离线记分本/);
+
+  // 当前记分本已清空为 2 人且无流水时，直接原班再开（不弹覆盖确认）
+  settledPage.newBook();
+  assert.equal(open().data.players.length, 2);
+  const modalsBeforeDirectReplay = modalCalls;
+  historyPage.replayWithPlayers(target({ id: recordId }));
+  assert.equal(modalCalls, modalsBeforeDirectReplay);
+  assert.equal(navLog[navLog.length - 1], 'to:/pages/offline/index');
+  // 已打开的离线页在 onShow 时会自动同步原班 3 人名单（按原座位顺序）
+  settledPage.onShow();
+  assert.deepEqual(Array.from(settledPage.data.players, p => p.name), ['小明', '玩家2', '小红']);
+  assert.equal(settledPage.data.entryCount, 0);
+
+  // 当前记分本有未结算流水时，再开一局须先确认；取消保留原局，确认才覆盖
+  score(settledPage, '4');
+  assert.equal(open().data.entryCount, 1);
+  confirm = false;
+  historyPage.replayWithPlayers(target({ id: recordId }));
+  assert.equal(open().data.entryCount, 1);
+  confirm = true;
+  historyPage.replayWithPlayers(target({ id: recordId }));
+  assert.equal(open().data.entryCount, 0);
+  assert.deepEqual(Array.from(open().data.players, p => p.name), ['小明', '玩家2', '小红']);
+
+  historyPage.deleteRecord(target({ id: recordId }));
+  assert.equal(historyPage.data.records.length, 0);
+  assert.equal(historyPage.data.detailRecord, null);
+
+  // 清分重开保留三位玩家，清空重开恢复默认两位玩家
+  settledPage.onShow();
+  score(settledPage, '3');
+  assert.equal(open().data.entryCount, 1);
+  settledPage.resetKeepPlayers();
+  assert.equal(open().data.entryCount, 0);
+  assert.equal(open().data.players.length, 3);
+
+  confirm = false;
+  settledPage.newBook();
+  assert.equal(open().data.players.length, 3);
+  confirm = true;
+  settledPage.newBook();
+  assert.equal(open().data.entryCount, 0);
+  assert.deepEqual(balances(open()), [0, 0]);
 });
 
 test('业务码 401 触发重新登录，无凭证时下拉刷新也可重试失败的登录', async () => {

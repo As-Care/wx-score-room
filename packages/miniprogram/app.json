@@ -2,7 +2,9 @@
   "pages": [
     "pages/index/index",
     "pages/room/index",
-    "pages/profile/index"
+    "pages/profile/index",
+    "pages/offline/index",
+    "pages/offline-history/index"
   ],
   "window": {
     "navigationStyle": "custom",

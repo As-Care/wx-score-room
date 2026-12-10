@@ -126,8 +126,12 @@ App({
 
   handleBannedState: function (message) {
     if (this._isHandlingAuthError) return;
-    this._isHandlingAuthError = true;
     this.clearSession();
+    // 首页静默校验的回包可能晚于进入本地离线页面。
+    const pages = getCurrentPages();
+    const currentRoute = pages[pages.length - 1]?.route;
+    if (currentRoute === 'pages/offline/index' || currentRoute === 'pages/offline-history/index') return;
+    this._isHandlingAuthError = true;
 
     wx.showModal({
       title: '账号已停用',
@@ -252,14 +256,16 @@ App({
   },
 
   // 微信授权一键登录
-  login: function (mockCode = '') {
+  login: function (mockCode = '', canAutoSync) {
     const that = this;
     const doLogin = (code) => {
+      if (canAutoSync && !canAutoSync()) return Promise.reject(new Error('首页已隐藏'));
       return that.request({
         url: '/api/user/login',
         method: 'POST',
         data: { code },
-        loading: true,
+        loading: !canAutoSync,
+        silent: Boolean(canAutoSync),
         loadingTitle: '正在登录...'
       }).then((data) => {
         wx.setStorageSync('token', data.token);

@@ -57,7 +57,7 @@
       </view>
     </view>
 
-    <!-- 操作按钮组 (开房、加入房、扫码) -->
+    <!-- 联机房间与本地记分入口 -->
     <view class="action-buttons-box">
       <!-- 1. 快捷开房 -->
       <view class="action-card glow-border" bindtap="onCreateRoom">
@@ -94,12 +94,29 @@
         </view>
         <van-icon name="arrow" color="#809a96" />
       </view>
+
+      <view class="action-card" bindtap="goToOfflineLedger">
+        <view class="action-icon-box bg-offline">
+          <van-icon name="notes-o" size="26px" color="#ffffff" />
+        </view>
+        <view class="action-text-box flex-column">
+          <text class="action-title">离线记分本</text>
+          <text class="action-desc">一台手机给大家记分，断网也能用</text>
+        </view>
+        <van-icon name="arrow" color="#809a96" />
+      </view>
     </view>
 
-    <!-- 战绩大厅入口 -->
-    <view class="history-entry-btn flex-center" bindtap="goToProfile">
-      <van-icon name="records" size="18px" />
-      <text class="entry-text">查看历史战绩与玩伴</text>
+    <!-- 战绩大厅双入口（左：离线战绩，右：历史联机战绩） -->
+    <view class="history-entry-row flex-row">
+      <view class="history-entry-btn offline-history-btn flex-center" bindtap="goToOfflineHistory">
+        <van-icon name="notes-o" size="18px" />
+        <text class="entry-text">离线战绩</text>
+      </view>
+      <view class="history-entry-btn online-history-btn flex-center" bindtap="goToProfile">
+        <van-icon name="records" size="18px" />
+        <text class="entry-text">历史联机战绩</text>
+      </view>
     </view>
 
   </view>

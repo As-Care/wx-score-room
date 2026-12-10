@@ -1,0 +1,137 @@
+<page-meta page-style="{{detailRecord ? 'overflow: hidden;' : ''}}" />
+<view class="page-container offline-history-page {{theme === 'dark' ? 'theme-dark' : ''}}">
+  <view class="custom-navbar" style="height: {{statusBarHeight + navBarHeight}}px; padding-top: {{statusBarHeight}}px; padding-right: {{navRightInset}}px;">
+    <view class="navbar-back" aria-role="button" aria-label="返回" bindtap="goBack"><van-icon name="arrow-left" /></view>
+    <view class="navbar-title">离线战绩</view>
+    <include src="../../templates/daynight-switch.wxml" />
+  </view>
+
+  <view class="history-content" style="padding-top: {{statusBarHeight + navBarHeight}}px;">
+    <view wx:if="{{readError}}" class="history-card error-card">
+      <view class="section-title">无法读取本地离线战绩</view>
+      <view class="empty-desc">{{readError}}</view>
+      <button class="hist-button primary-btn" bindtap="readHistory">重新读取</button>
+    </view>
+
+    <block wx:elif="{{ready}}">
+      <!-- 顶部汇总卡片 -->
+      <view class="summary-card">
+        <view class="summary-head">
+          <view>
+            <view class="summary-title">本机离线战绩</view>
+            <view class="summary-meta"><van-icon name="lock" />仅存本机 · 不计入联机统计</view>
+          </view>
+          <button class="hist-button go-ledger-btn" bindtap="goToOfflineLedger"><van-icon name="edit" />去记一局</button>
+        </view>
+        <view class="summary-stats">
+          <view class="stat-box">
+            <text class="stat-num text-green">{{records.length}}</text>
+            <text class="stat-label">已结算局数</text>
+          </view>
+          <view class="stat-divider"></view>
+          <view class="stat-box">
+            <text class="stat-num text-blue">{{totalEntries}}</text>
+            <text class="stat-label">累计记分笔数</text>
+          </view>
+        </view>
+      </view>
+
+      <!-- 空状态 -->
+      <view wx:if="{{!records.length}}" class="history-card empty-card">
+        <view class="empty-icon-wrap"><van-icon name="notes-o" /></view>
+        <view class="empty-title">还没有离线战绩</view>
+        <view class="empty-desc">在离线记分本中点击「结算本局」，对局结算单会自动保存在这里，断网也能随时翻看。</view>
+        <button class="hist-button primary-btn" bindtap="goToOfflineLedger">打开离线记分本</button>
+      </view>
+
+      <!-- 战绩列表 -->
+      <view wx:for="{{records}}" wx:key="id" class="history-card record-card" data-id="{{item.id}}" bindtap="openDetail">
+        <view class="record-head">
+          <view class="record-time-wrap">
+            <text class="record-index">#{{records.length - index}}</text>
+            <text class="record-time">{{item.settledTime}}</text>
+          </view>
+          <text class="record-badge">{{item.players.length}} 人 · {{item.entryCount}} 笔</text>
+        </view>
+
+        <view class="record-players">
+          <view wx:for="{{item.players}}" wx:for-item="player" wx:key="id" class="player-chip">
+            <text class="chip-name">{{player.name}}</text>
+            <text class="chip-score {{player.score > 0 ? 'score-up' : (player.score < 0 ? 'score-down' : '')}}">{{player.score > 0 ? '+' : ''}}{{player.score}}</text>
+          </view>
+        </view>
+
+        <view class="record-settle">
+          <view wx:if="{{!item.previewSettlement.length}}" class="settle-preview-even">本局所有玩家积分已打平</view>
+          <block wx:else>
+            <view wx:for="{{item.previewSettlement}}" wx:for-item="row" wx:key="key" class="settle-preview-row">
+              <text class="preview-names">{{row.from}} → {{row.to}}</text>
+              <text class="preview-amount">{{row.amount}} 分</text>
+            </view>
+            <view wx:if="{{item.extraSettlementCount > 0}}" class="preview-more">另有 {{item.extraSettlementCount}} 条对账方案，点击查看详情</view>
+          </block>
+        </view>
+
+        <view class="record-actions">
+          <button class="hist-button card-action-btn replay-btn" data-id="{{item.id}}" catchtap="replayWithPlayers"><van-icon name="replay" />再来一局</button>
+          <button class="hist-button card-action-btn" data-id="{{item.id}}" catchtap="openDetail"><van-icon name="orders-o" />详情</button>
+          <button class="hist-button card-action-btn copy-btn" data-id="{{item.id}}" catchtap="copyBill"><van-icon name="description" />复制</button>
+          <button class="hist-button card-action-btn delete-btn" data-id="{{item.id}}" catchtap="deleteRecord"><van-icon name="delete-o" />删除</button>
+        </view>
+      </view>
+    </block>
+  </view>
+
+  <!-- 离线战绩详情弹窗 -->
+  <view wx:if="{{detailRecord}}" class="detail-modal">
+    <view class="modal-scrim" bindtap="closeDetail" aria-hidden="true"></view>
+    <view class="detail-dialog" aria-role="dialog" aria-label="离线战绩详情">
+      <view class="detail-head">
+        <view>
+          <view class="detail-title">离线对局详情</view>
+          <view class="detail-sub">{{detailRecord.settledTime}} · {{detailRecord.players.length}} 人 · {{detailRecord.entryCount}} 笔</view>
+        </view>
+        <button class="hist-button close-btn" bindtap="closeDetail" aria-label="关闭"><van-icon name="cross" /></button>
+      </view>
+
+      <view class="detail-body">
+        <view class="detail-section">
+          <view class="detail-section-title">最终积分榜</view>
+          <view wx:for="{{detailRecord.players}}" wx:key="id" class="rank-row">
+            <view class="rank-left">
+              <text class="rank-badge rank-{{index < 3 ? index + 1 : 'other'}}">{{index + 1}}</text>
+              <text class="rank-name">{{item.name}}</text>
+            </view>
+            <text class="rank-score {{item.score > 0 ? 'score-up' : (item.score < 0 ? 'score-down' : '')}}">{{item.score > 0 ? '+' : ''}}{{item.score}} 分</text>
+          </view>
+        </view>
+
+        <view class="detail-section">
+          <view class="detail-section-title">极简对账方案</view>
+          <view wx:if="{{!detailRecord.settlement.length}}" class="empty-tip">所有玩家积分已打平</view>
+          <view wx:for="{{detailRecord.settlement}}" wx:key="key" class="detail-transfer-row">
+            <view class="transfer-names"><text>{{item.from}}</text><text class="transfer-arrow">→</text><text>{{item.to}}</text></view>
+            <view class="transfer-amount text-green">{{item.amount}}<text class="unit">分</text></view>
+          </view>
+        </view>
+
+        <view class="detail-section">
+          <view class="detail-section-title">记分流水（{{detailRecord.entryCount}} 笔）</view>
+          <view wx:for="{{detailRecord.entries}}" wx:key="id" class="detail-entry-row">
+            <view class="entry-left">
+              <view class="transfer-names"><text>{{item.from}}</text><text class="transfer-arrow">→</text><text>{{item.to}}</text></view>
+              <view class="entry-time">{{item.time}}</view>
+            </view>
+            <view class="transfer-amount">{{item.amount}}<text class="unit">分</text></view>
+          </view>
+        </view>
+      </view>
+
+      <view class="detail-actions">
+        <button class="hist-button detail-delete-btn" bindtap="deleteRecord"><van-icon name="delete-o" />删除</button>
+        <button class="hist-button detail-copy-btn" bindtap="copyBill"><van-icon name="description" />复制账单</button>
+        <button class="hist-button detail-replay-btn" bindtap="replayWithPlayers"><van-icon name="replay" />再来一局</button>
+      </view>
+    </view>
+  </view>
+</view>
