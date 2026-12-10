@@ -23,7 +23,8 @@ function createLedger(names = ['玩家1', '玩家2']) {
 }
 
 function addPlayer(ledger, name) {
-  const player = { id: ledger.players.length + 1, name: playerName(name, ledger.players) };
+  const lastId = ledger.players.length ? ledger.players[ledger.players.length - 1].id : 0;
+  const player = { id: lastId + 1, name: playerName(name, ledger.players) };
   return { ...ledger, players: [...ledger.players, player] };
 }
 
@@ -31,6 +32,15 @@ function renamePlayer(ledger, id, name) {
   if (!ledger.players.some(player => player.id === id)) throw new Error('找不到这位玩家');
   const newName = playerName(name, ledger.players.filter(player => player.id !== id));
   return { ...ledger, players: ledger.players.map(player => player.id === id ? { id, name: newName } : player) };
+}
+
+function removePlayer(ledger, id) {
+  if (!ledger.players.some(player => player.id === id)) throw new Error('找不到这位玩家');
+  if (ledger.players.length <= 2) throw new Error('至少需要保留两位玩家');
+  if (ledger.entries.some(entry => entry.fromId === id || entry.toId === id)) {
+    throw new Error('该玩家已有记分记录，不能删除');
+  }
+  return { ...ledger, players: ledger.players.filter(player => player.id !== id) };
 }
 
 function recordTransfer(ledger, fromId, toId, amount) {
@@ -106,12 +116,16 @@ function checkStoredLedger(ledger) {
       !Array.isArray(ledger.entries)) throw invalid();
 
   const names = new Set();
-  for (const [index, player] of ledger.players.entries()) {
-    if (player?.id !== index + 1 || typeof player.name !== 'string' || !player.name ||
+  const playerIds = new Set();
+  let prevPlayerId = 0;
+  for (const player of ledger.players) {
+    if (!Number.isSafeInteger(player?.id) || player.id <= prevPlayerId || typeof player.name !== 'string' || !player.name ||
         player.name !== player.name.trim() || player.name.length > 16 || names.has(player.name)) throw invalid();
+    prevPlayerId = player.id;
+    playerIds.add(player.id);
     names.add(player.name);
   }
-  const validPlayer = id => Number.isInteger(id) && id >= 1 && id <= ledger.players.length;
+  const validPlayer = id => playerIds.has(id);
   let prevEntryId = 0;
   for (const entry of ledger.entries) {
     if (!Number.isSafeInteger(entry?.id) || entry.id <= prevEntryId || !validPlayer(entry.fromId) || !validPlayer(entry.toId) || entry.fromId === entry.toId ||
@@ -273,7 +287,8 @@ function formatOfflineBillText(record, timeText = '') {
 }
 
 module.exports = {
-  loadLedger, saveLedger, createLedger, createLedgerFromHistoryRecord, resetScores, addPlayer, renamePlayer,
+  loadLedger, saveLedger, createLedger, createLedgerFromHistoryRecord, resetScores,
+  addPlayer, renamePlayer, removePlayer,
   recordTransfer, undoEntry, undoLast, getLedgerView,
   loadOfflineHistory, saveOfflineHistory, createHistoryRecord, archiveLedger,
   deleteOfflineHistoryRecord, formatOfflineBillText

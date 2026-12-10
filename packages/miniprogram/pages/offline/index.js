@@ -1,6 +1,6 @@
 const app = getApp();
 const {
-  loadLedger, saveLedger, createLedger, resetScores, addPlayer, renamePlayer,
+  loadLedger, saveLedger, createLedger, resetScores, addPlayer, renamePlayer, removePlayer,
   recordTransfer, undoEntry, getLedgerView, archiveLedger, formatOfflineBillText
 } = require('../../utils/offlineLedger');
 const { formatLocalTime } = require('../../utils/format');
@@ -12,7 +12,8 @@ Page({
     statusBarHeight: 20, navBarHeight: 44, navRightInset: 106, theme: 'light',
     ready: false, readError: '', players: [], fromIndex: 0, toIndex: 1,
     pickerRole: '',
-    editingName: false, editingId: null, draftName: '', amount: '',
+    editingName: false, editingId: null, draftName: '', canDeleteEditing: false, deleteDisabledTip: '',
+    amount: '', quickScores: ['5', '10', '20', '40', '80', '160', '240', '480'],
     settlement: [], entries: [], entryCount: 0, historyPage: 0, historyPages: 0,
     settledSummary: null
   },
@@ -77,12 +78,24 @@ Page({
     else if (scoreLength > 6) scoreSize = 'score-compact';
     const historyPages = Math.ceil(view.entries.length / PAGE_SIZE);
     const page = keepPage && historyPages > 0 ? Math.min(this.data.historyPage, historyPages - 1) : 0;
+    const nextEditingId = extra.editingId !== undefined ? extra.editingId : this.data.editingId;
+    const nextEditingName = extra.editingName !== undefined ? extra.editingName : this.data.editingName;
+    const deleteState = nextEditingName && nextEditingId !== null
+      ? this.getDeletePlayerState(nextEditingId, view.players, view.entries)
+      : { canDeleteEditing: false, deleteDisabledTip: '' };
     this.setData({
       ready: true, readError: '', players: view.players, scoreSize,
       settlement: view.settlement.map(row => ({ ...row, key: JSON.stringify([row.from, row.to]) })),
       entryCount: view.entries.length, historyPages,
-      ...this.historyData(page), ...extra
+      ...this.historyData(page), ...deleteState, ...extra
     });
+  },
+
+  getDeletePlayerState(id, players = this.data.players, entries = this._entries || []) {
+    const hasEntries = entries.some(item => item.fromId === id || item.toId === id);
+    if (hasEntries) return { canDeleteEditing: false, deleteDisabledTip: '已有记分，不可删除' };
+    if (players.length <= 2) return { canDeleteEditing: false, deleteDisabledTip: '至少保留 2 位玩家' };
+    return { canDeleteEditing: true, deleteDisabledTip: '' };
   },
 
   historyData(page) {
@@ -103,7 +116,8 @@ Page({
     try {
       const next = change(this._book);
       saveLedger(next, wx);
-      this.showBook(next, extra, keepPage);
+      const extraData = typeof extra === 'function' ? extra(next) : extra;
+      this.showBook(next, extraData, keepPage);
     } catch (error) {
       wx.showModal({
         title: error.code === 'OFFLINE_STORAGE' ? '未能保存' : '请检查输入',
@@ -115,7 +129,15 @@ Page({
   editName(e) {
     const id = Number(e.currentTarget.dataset.id);
     const player = this.data.players.find(item => item.id === id);
-    this.setData({ editingName: true, editingId: player ? id : null, draftName: player ? player.name : '' });
+    const deleteState = player
+      ? this.getDeletePlayerState(id)
+      : { canDeleteEditing: false, deleteDisabledTip: '' };
+    this.setData({
+      editingName: true,
+      editingId: player ? id : null,
+      draftName: player ? player.name : '',
+      ...deleteState
+    });
   },
 
   onNameInput(e) {
@@ -123,14 +145,45 @@ Page({
   },
 
   cancelName() {
-    this.setData({ editingName: false, editingId: null, draftName: '' });
+    this.setData({ editingName: false, editingId: null, draftName: '', canDeleteEditing: false, deleteDisabledTip: '' });
   },
 
   saveName() {
     if (!this.data.editingName) return;
     const { editingId, draftName } = this.data;
     this.saveChange(book => editingId === null ? addPlayer(book, draftName) : renamePlayer(book, editingId, draftName),
-      { editingName: false, editingId: null, draftName: '' }, true);
+      { editingName: false, editingId: null, draftName: '', canDeleteEditing: false, deleteDisabledTip: '' }, true);
+  },
+
+  deleteEditingPlayer() {
+    const { editingId, canDeleteEditing, players, fromIndex, toIndex } = this.data;
+    if (editingId === null || !canDeleteEditing) return;
+    const target = players.find(item => item.id === editingId);
+    if (!target) return;
+    const prevFromId = players[fromIndex]?.id;
+    const prevToId = players[toIndex]?.id;
+    this.confirmAction({
+      title: '删除玩家？',
+      content: `将移除「${target.name}」（当前无记分记录）。`,
+      confirmText: '删除',
+      confirmColor: '#c33e43'
+    }, () => this.saveChange(
+      book => removePlayer(book, editingId),
+      next => {
+        let nextFromIndex = next.players.findIndex(item => item.id === prevFromId);
+        let nextToIndex = next.players.findIndex(item => item.id === prevToId);
+        if (nextFromIndex === -1) nextFromIndex = nextToIndex === 0 ? 1 : 0;
+        if (nextToIndex === -1 || nextToIndex === nextFromIndex) {
+          nextToIndex = nextFromIndex === 0 ? 1 : 0;
+        }
+        return {
+          editingName: false, editingId: null, draftName: '',
+          canDeleteEditing: false, deleteDisabledTip: '',
+          fromIndex: nextFromIndex, toIndex: nextToIndex
+        };
+      },
+      true
+    ));
   },
 
   openPlayerPicker(e) {
@@ -161,6 +214,13 @@ Page({
 
   onAmountInput(e) {
     this.setData({ amount: e.detail.value });
+  },
+
+  selectQuickScore(e) {
+    const val = e.currentTarget.dataset.val;
+    if (val !== undefined && val !== null) {
+      this.setData({ amount: String(val) });
+    }
   },
 
   record() {

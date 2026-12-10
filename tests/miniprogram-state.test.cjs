@@ -342,10 +342,37 @@ test('单机页三人记分、重进、撤销和重开都只读写本机；写�
   assert.equal(historyPage.data.records.length, 0);
   assert.equal(historyPage.data.detailRecord, null);
 
-  // 清分重开保留三位玩家，清空重开恢复默认两位玩家
+  // 快捷分值填充与无流水玩家删除（含选中索引安全重算）
   settledPage.onShow();
+  settledPage.selectQuickScore(target({ val: '40' }));
+  assert.equal(settledPage.data.amount, '40');
+  settledPage.openPlayerPicker(target({ role: 'to' }));
+  settledPage.selectPlayerTag(target({ index: 2 }));
+  settledPage.editName(target({ id: 3 }));
+  assert.equal(settledPage.data.canDeleteEditing, true);
+  confirm = true;
+  settledPage.deleteEditingPlayer();
+  assert.equal(settledPage.data.players.length, 2);
+  assert.notEqual(settledPage.data.fromIndex, settledPage.data.toIndex);
+  assert.ok(settledPage.data.players[settledPage.data.fromIndex] && settledPage.data.players[settledPage.data.toIndex]);
+  // 只剩 2 人时不允许继续删除
+  settledPage.editName(target({ id: 1 }));
+  assert.equal(settledPage.data.canDeleteEditing, false);
+  assert.match(settledPage.data.deleteDisabledTip, /2 位/);
+  settledPage.cancelName();
+
+  // 重新加回第 3 人验证清分重开与清空重开
+  settledPage.editName(target({}));
+  settledPage.onNameInput(input('小红'));
+  settledPage.saveName();
   score(settledPage, '3');
   assert.equal(open().data.entryCount, 1);
+  // 已有流水的玩家不可删除
+  settledPage.editName(target({ id: settledPage.data.players[0].id }));
+  assert.equal(settledPage.data.canDeleteEditing, false);
+  assert.match(settledPage.data.deleteDisabledTip, /已有记分/);
+  settledPage.cancelName();
+
   settledPage.resetKeepPlayers();
   assert.equal(open().data.entryCount, 0);
   assert.equal(open().data.players.length, 3);

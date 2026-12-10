@@ -40,7 +40,11 @@
         </view>
 
         <view wx:if="{{editingName}}" class="name-editor">
-          <view class="field-label">{{editingId === null ? '新玩家名字' : '修改玩家名字'}}</view>
+          <view class="name-editor-head">
+            <view class="field-label">{{editingId === null ? '新玩家名字' : '修改玩家名字'}}</view>
+            <button wx:if="{{editingId !== null && canDeleteEditing}}" class="book-button delete-player-btn" bindtap="deleteEditingPlayer"><van-icon name="delete-o" />删除该玩家</button>
+            <text wx:elif="{{editingId !== null && deleteDisabledTip}}" class="delete-player-tip">{{deleteDisabledTip}}</text>
+          </view>
           <view class="edit-row">
             <input class="name-input" value="{{draftName}}" placeholder="输入玩家名" maxlength="16" focus confirm-type="done" bindinput="onNameInput" bindconfirm="saveName" />
             <button class="book-button cancel-name" bindtap="cancelName">取消</button>
@@ -67,6 +71,10 @@
               <view class="choice-line"><text class="choice-name">{{players[toIndex].name}}</text><van-icon name="arrow-down" /></view>
             </view>
           </view>
+        </view>
+        <view class="quick-scores-grid">
+          <button wx:for="{{quickScores}}" wx:key="*this" class="book-button quick-score-chip {{amount === item ? 'quick-score-active' : ''}}"
+            data-val="{{item}}" bindtap="selectQuickScore">{{item}}</button>
         </view>
         <view class="score-input-row">
           <view class="amount-field">

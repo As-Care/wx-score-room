@@ -20,5 +20,6 @@
     "van-switch": "/miniprogram_npm/@vant/weapp/switch/index",
     "van-loading": "/miniprogram_npm/@vant/weapp/loading/index"
   },
-  "sitemapLocation": "sitemap.json"
+  "sitemapLocation": "sitemap.json",
+  "lazyCodeLoading": "requiredComponents"
 }

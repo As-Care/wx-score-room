@@ -1,7 +1,7 @@
 # wx-score-room 项目交接文档（AI Handoff Guide）
 
 > **适用对象**：接手本项目日常迭代、修复与小功能开发的 AI 助手。  
-> **最后更新**：2026-12-08（基于 `main` 分支最新提交 `6f5e5bd`）
+> **最后更新**：2026-12-10
 
 ---
 
@@ -26,10 +26,10 @@
 - **Cloudflare R2 存储桶**：`wx-score-room-bucket`（Binding: `AVATARS`）
 - **Durable Object**：`RoomDO`（Binding: `ROOM_DO`，采用 WebSocket Hibernation API）
 - **Cron 定时任务**：`*/30 * * * *`（每 30 分钟清理单人超时空房 + 处理多人超时不活跃房间）
-- **线上域名**（全部前置腾讯云 EdgeOne CDN，详见 [`docs/EDGEONE_CDN_SOP.md`](./EDGEONE_CDN_SOP.md)）：
-  - 后端 API / WS：`https://wx-score-room.carelife.top`（`wss://wx-score-room.carelife.top/api/room/ws`）
-  - 静态资源 / 头像 / 小程序码：`https://score-room.carelife.top`
-  - 管理后台：`https://wx-score-room-admin.carelife.top`
+- **线上域名**（静态资源与管理后台前置腾讯云 EdgeOne 国内加速节点，动态 API 直连 CF Worker，详见 [`docs/EDGEONE_CDN_SOP.md`](./EDGEONE_CDN_SOP.md)）：
+  - 后端 API / WS：`https://wx-score-room.carelife.top`（`wss://wx-score-room.carelife.top/api/room/ws`，**直连 Cloudflare Worker，不走 EdgeOne**）
+  - 静态资源 / 头像 / 小程序码：`https://score-room.carelife.top`（EdgeOne 国内节点加速回源 R2）
+  - 管理后台：`https://wx-score-room-admin.carelife.top`（EdgeOne 国内节点加速回源 CF Pages）
 
 ---
 
@@ -112,6 +112,7 @@
    - 不要加「记分震动反馈 / 实时到账弹窗气泡」；
    - 不要在后台设置页加「默认管理员密码安全提醒横幅」。
 7. **深色模式联动**：若后续给小程序新增页面、卡片或弹窗，务必同步写 `.theme-dark` 样式；脱离 `.page-container` 的 `<van-popup>` 需在内部容器单独绑定 `{{theme === 'dark' ? 'theme-dark' : ''}}`。
+8. **不要再将动态 API 迁往 EdgeOne**：`carelife.top` 已完成 ICP 备案并切完 EdgeOne 国内加速节点，实测静态站点 / 管理后台 / R2 提速明显，但动态 API（`wx-score-room.carelife.top`）走 EdgeOne 免费版回源 Cloudflare Worker 反而变慢，现已切回**直连 Cloudflare Worker**，后续切勿再把动态 API 迁回 EdgeOne。
 
 ---
 
@@ -124,18 +125,19 @@ cd packages/server && npx wrangler deploy --dry-run
 # 2. 验证管理后台 Vite 生产构建
 cd packages/admin && npm run build
 
-# 3. 验证小程序 JS 语法 & WXML 事件绑定完整性
+# 3. 验证小程序 JS 语法 & WXML 事件绑定完整性 + 自动化测试
+node --test tests/*.cjs tests/*.mjs
 node -e '
 const fs = require("fs");
-for (const f of ["app.js","pages/index/index.js","pages/room/index.js","pages/profile/index.js","utils/format.js","utils/settle.js","utils/upload.js"]) {
+for (const f of ["app.js","pages/index/index.js","pages/room/index.js","pages/profile/index.js","pages/offline/index.js","pages/offline-history/index.js","utils/format.js","utils/settle.js","utils/upload.js","utils/offlineLedger.js"]) {
   new Function(fs.readFileSync("packages/miniprogram/" + f, "utf8").replace(/^import\s+.*$/gm, ""));
 }
-for (const p of ["index","room","profile"]) {
+for (const p of ["index","room","profile","offline","offline-history"]) {
   const wxml = fs.readFileSync(`packages/miniprogram/pages/${p}/index.wxml`, "utf8");
   const js = fs.readFileSync(`packages/miniprogram/pages/${p}/index.js`, "utf8");
-  const re = /(?:bind|catch)(?::)?(?:tap|change|close|focus|blur|input|open|chooseavatar)="([a-zA-Z0-9_]+)"/g;
+  const re = /(?:bind|catch)(?::)?(?:tap|change|close|focus|blur|input|open|confirm|chooseavatar)="([a-zA-Z0-9_]+)"/g;
   let m; while ((m = re.exec(wxml))) {
-    if (!new RegExp(`\\b${m[1]}\\s*:\\s*function\\b`).test(js)) throw new Error(`${p} missing ${m[1]}`);
+    if (!new RegExp(`\\b${m[1]}\\s*(?::\\s*function\\b|\\()`).test(js)) throw new Error(`${p} missing ${m[1]}`);
   }
 }
 console.log("All MiniProgram checks passed!");
@@ -148,5 +150,5 @@ console.log("All MiniProgram checks passed!");
 
 - [ ] **微信小程序提审**：在微信开发者工具重新编译自测 → 点击上传 → 微信公众平台提交审核（确认服务器域名白名单包含 `wx-score-room.carelife.top` 与 `score-room.carelife.top`）。
 - [ ] **Cloudflare R2 生命周期规则**：在 `wx-score-room-bucket` 的 `设置 -> 对象生命周期规则` 中为 `qrcodes/` 前缀添加 30 天自动删除规则。
-- [ ] **ICP 备案通过后切国内加速**：在腾讯云 EdgeOne `carelife.top -> 域名管理` 点 `加速区域：切换 -> 全球可用区`。
+- [x] **ICP 备案通过并切换 EdgeOne 国内加速**（2026-12-10 已完成：静态站点 / 管理后台 / R2 保留走 EdgeOne 国内节点提速显著；动态 API `wx-score-room.carelife.top` 因免费版回源 CF 反而变慢，已切回直连 CF Worker，不再迁往 EdgeOne）。
 - [ ] **Cloudflare Workers Secrets 核对**：确认生产环境已配置 `WX_APPID`、`WX_SECRET`、`ADMIN_USERNAME`、`ADMIN_PASSWORD`、`ADMIN_TOKEN_SECRET`。

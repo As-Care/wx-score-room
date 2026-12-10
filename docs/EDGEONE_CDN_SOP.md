@@ -27,12 +27,12 @@
 
 ## 2. 已接入子域名清单（参考模板）
 
-| 对外公共域名（EO 加速域名） | 业务类型 | CF 专用回源域名（源站） | EO 缓存规则 |
+| 对外公共域名 | 业务类型 | 接入方式 / 源站 | EO 缓存规则 / 备注 |
 | :--- | :--- | :--- | :--- |
-| `wx-score-room.carelife.top` | 后端 API + WebSocket（CF Worker） | `wx-score-room-cf-api.carelife.top` | 规则引擎：**强制不缓存** |
-| `score-room.carelife.top` | 静态图片/头像/二维码（CF R2） | `wx-score-room-cf-cdn.carelife.top` | 规则引擎：**自定义 30 天 + 强制缓存** |
-| `wx-score-room-admin.carelife.top` | 管理后台 SPA（CF Pages） | `wx-score-room-cf-admin.carelife.top` | 遵循源站 `Cache-Control` |
-| `resume-simple.carelife.top` | 静态展示页（CF Pages） | `resume-simple-cf.carelife.top` | 遵循源站 `Cache-Control` |
+| `wx-score-room.carelife.top` | 后端 API + WebSocket（CF Worker） | **直连 CF Worker（不走 EdgeOne）** | 实测 EdgeOne 免费版回源 CF 动态 API 反而变慢，已切回直连，**切勿再迁回 EdgeOne** |
+| `score-room.carelife.top` | 静态图片/头像/二维码（CF R2） | EO -> `wx-score-room-cf-cdn.carelife.top` | 规则引擎：**自定义 30 天 + 强制缓存**（国内节点提速明显） |
+| `wx-score-room-admin.carelife.top` | 管理后台 SPA（CF Pages） | EO -> `wx-score-room-cf-admin.carelife.top` | 遵循源站 `Cache-Control`（国内节点提速明显） |
+| `resume-simple.carelife.top` | 静态展示页（CF Pages） | EO -> `resume-simple-cf.carelife.top` | 遵循源站 `Cache-Control`（国内节点提速明显） |
 
 ---
 
@@ -116,9 +116,8 @@ curl -sI https://<pub>.carelife.top/api/health | grep -iE "http/|cache-control|e
 
 ---
 
-## 4. 后续一次性运维待办（ICP 备案通过后）
+## 4. 备案与国内加速上线结论（2026-12-10 已完成）
 
-当 `carelife.top` 的 ICP 备案审核通过并下发备案号后：
-1. 登录腾讯云 EdgeOne → 进入 `carelife.top` → **`域名管理`**；
-2. 点击页面顶部 **`加速区域：全球可用区（不含中国大陆）`** 旁的 **`切换`** 按钮；
-3. 选择 **`全球可用区`** 确认即可，所有已接入的 `*.carelife.top` 子域名将一次性切换启用中国大陆加速节点，无需重新改 DNS。
+`carelife.top` 已完成 ICP 备案并在腾讯云 EdgeOne 切换为 **全球可用区（含中国大陆加速节点）**，上线后实测结论如下：
+1. **静态资源（R2）、管理后台与静态站点（CF Pages）**：走 EdgeOne 国内节点提速明显，保持现状。
+2. **动态 API（`wx-score-room.carelife.top`）**：走 EdgeOne 免费版回源 Cloudflare Worker 反而比直连更慢，**已切回直连 CF Worker**；后续切勿再将动态 API 迁回 EdgeOne。

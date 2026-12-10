@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
   createLedger, createLedgerFromHistoryRecord, resetScores, loadLedger, saveLedger, recordTransfer, undoEntry, undoLast,
-  addPlayer, renamePlayer, getLedgerView, loadOfflineHistory, archiveLedger,
+  addPlayer, renamePlayer, removePlayer, getLedgerView, loadOfflineHistory, archiveLedger,
   deleteOfflineHistoryRecord, formatOfflineBillText
 } = require('../packages/miniprogram/utils/offlineLedger');
 
@@ -69,6 +69,19 @@ test('改名或添加牌友后保留流水的参与人，名称可与线上茶�
   assert.throws(() => createLedger(['甲']), /两位/);
   assert.throws(() => createLedger(['甲', '甲']), /同名/);
   assert.throws(() => addPlayer(added, '名'.repeat(17)), /16/);
+
+  // 删除无流水玩家（含中间座位），保留其余玩家 id 与流水，再添人单调递增 id
+  const local = memoryStorage();
+  const withMiddleIdle = recordTransfer(createLedger(['甲', '乙', '丙']), 1, 3, '5');
+  const removedMiddle = removePlayer(withMiddleIdle, 2);
+  assert.deepEqual(removedMiddle.players, [{ id: 1, name: '甲' }, { id: 3, name: '丙' }]);
+  const addedAfterRemove = addPlayer(removedMiddle, '丁');
+  assert.deepEqual(addedAfterRemove.players.map(p => p.id), [1, 3, 4]);
+  saveLedger(addedAfterRemove, local);
+  assert.deepEqual(loadLedger(local), addedAfterRemove);
+  assert.throws(() => removePlayer(withMiddleIdle, 1), /已有记分/);
+  assert.throws(() => removePlayer(removedMiddle, 3), /至少需要保留两位/);
+  assert.throws(() => removePlayer(addedAfterRemove, 99), /找不到/);
 });
 
 test('非法金额、未知玩家和给自己记分均被拒绝', () => {
