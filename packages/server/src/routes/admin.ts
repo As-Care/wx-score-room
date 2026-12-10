@@ -46,53 +46,51 @@ adminRoutes.get('/api/admin/dashboard', async (c) => {
     await ensureSchema(c.env.DB);
 
     const [
-      totalUsers,
-      activeRooms,
-      totalRooms,
-      totalTxs,
-      todayUsers,
-      todayRooms,
-      totalTea,
+      totalUsersRes,
+      activeRoomsRes,
+      totalRoomsRes,
+      totalTxsRes,
+      todayUsersRes,
+      todayRoomsRes,
+      totalTeaRes,
       roomTrend,
       txTrend
-    ] = await Promise.all([
-      c.env.DB.prepare('SELECT COUNT(1) as total FROM users WHERE id > 0 AND COALESCE(is_guest, 0) = 0').first<{ total: number }>(),
-      c.env.DB.prepare('SELECT COUNT(1) as total FROM rooms WHERE status = 0').first<{ total: number }>(),
-      c.env.DB.prepare('SELECT COUNT(1) as total FROM rooms').first<{ total: number }>(),
-      c.env.DB.prepare('SELECT COUNT(1) as total FROM transactions WHERE is_undone = 0').first<{ total: number }>(),
-      c.env.DB
-        .prepare("SELECT COUNT(1) as total FROM users WHERE id > 0 AND COALESCE(is_guest, 0) = 0 AND date(created_at, '+8 hours') = date('now', '+8 hours')")
-        .first<{ total: number }>(),
-      c.env.DB
-        .prepare("SELECT COUNT(1) as total FROM rooms WHERE date(created_at, '+8 hours') = date('now', '+8 hours')")
-        .first<{ total: number }>(),
-      c.env.DB
-        .prepare('SELECT ROUND(COALESCE(SUM(accumulated_tea_money), 0), 2) as total FROM rooms')
-        .first<{ total: number }>(),
-      c.env.DB
-        .prepare(
-          `SELECT date(created_at, '+8 hours') as day, COUNT(1) as count
-           FROM rooms
-           WHERE date(created_at, '+8 hours') >= date('now', '+8 hours', '-6 days')
-           GROUP BY day
-           ORDER BY day ASC`
-        )
-        .all<{ day: string; count: number }>(),
-      c.env.DB
-        .prepare(
-          `SELECT date(created_at, '+8 hours') as day, COUNT(1) as count
-           FROM transactions
-           WHERE is_undone = 0
-             AND date(created_at, '+8 hours') >= date('now', '+8 hours', '-6 days')
-           GROUP BY day
-           ORDER BY day ASC`
-        )
-        .all<{ day: string; count: number }>()
+    ] = await c.env.DB.batch<any>([
+      c.env.DB.prepare('SELECT COUNT(1) as total FROM users WHERE id > 0 AND COALESCE(is_guest, 0) = 0'),
+      c.env.DB.prepare('SELECT COUNT(1) as total FROM rooms WHERE status = 0'),
+      c.env.DB.prepare('SELECT COUNT(1) as total FROM rooms'),
+      c.env.DB.prepare('SELECT COUNT(1) as total FROM transactions WHERE is_undone = 0'),
+      c.env.DB.prepare("SELECT COUNT(1) as total FROM users WHERE id > 0 AND COALESCE(is_guest, 0) = 0 AND date(created_at, '+8 hours') = date('now', '+8 hours')"),
+      c.env.DB.prepare("SELECT COUNT(1) as total FROM rooms WHERE date(created_at, '+8 hours') = date('now', '+8 hours')"),
+      c.env.DB.prepare('SELECT ROUND(COALESCE(SUM(accumulated_tea_money), 0), 2) as total FROM rooms'),
+      c.env.DB.prepare(
+        `SELECT date(created_at, '+8 hours') as day, COUNT(1) as count
+         FROM rooms
+         WHERE date(created_at, '+8 hours') >= date('now', '+8 hours', '-6 days')
+         GROUP BY day
+         ORDER BY day ASC`
+      ),
+      c.env.DB.prepare(
+        `SELECT date(created_at, '+8 hours') as day, COUNT(1) as count
+         FROM transactions
+         WHERE is_undone = 0
+           AND date(created_at, '+8 hours') >= date('now', '+8 hours', '-6 days')
+         GROUP BY day
+         ORDER BY day ASC`
+      )
     ]);
 
+    const totalUsers = totalUsersRes.results[0] as { total: number } | undefined;
+    const activeRooms = activeRoomsRes.results[0] as { total: number } | undefined;
+    const totalRooms = totalRoomsRes.results[0] as { total: number } | undefined;
+    const totalTxs = totalTxsRes.results[0] as { total: number } | undefined;
+    const todayUsers = todayUsersRes.results[0] as { total: number } | undefined;
+    const todayRooms = todayRoomsRes.results[0] as { total: number } | undefined;
+    const totalTea = totalTeaRes.results[0] as { total: number } | undefined;
+
     // 构造连续 7 天日期序列（按东八区）
-    const roomMap = new Map((roomTrend.results || []).map((r) => [r.day, r.count]));
-    const txMap = new Map((txTrend.results || []).map((r) => [r.day, r.count]));
+    const roomMap = new Map((roomTrend.results || []).map((r: { day: string; count: number }) => [r.day, r.count]));
+    const txMap = new Map((txTrend.results || []).map((r: { day: string; count: number }) => [r.day, r.count]));
     const recentTrend: Array<{ day: string; label: string; rooms: number; transactions: number }> = [];
     const nowSh = Date.now() + 8 * 3600 * 1000;
     for (let i = 6; i >= 0; i--) {
@@ -339,11 +337,10 @@ adminRoutes.get('/api/admin/rooms', async (c) => {
       }
     }
 
-    const [countRes, listRes] = await Promise.all([
+    const [countBatch, listRes] = await c.env.DB.batch<any>([
       c.env.DB
         .prepare(`SELECT COUNT(1) as total FROM rooms r WHERE ${whereSql}`)
-        .bind(...whereParams)
-        .first<{ total: number }>(),
+        .bind(...whereParams),
       c.env.DB
         .prepare(
           `SELECT r.id, r.room_code,
@@ -366,8 +363,8 @@ adminRoutes.get('/api/admin/rooms', async (c) => {
            LIMIT ? OFFSET ?`
         )
         .bind(...whereParams, pageSize, offset)
-        .all<any>()
     ]);
+    const countRes = countBatch.results[0] as { total: number } | undefined;
 
     return jsonOk({
       list: listRes.results || [],
@@ -560,11 +557,10 @@ adminRoutes.get('/api/admin/users', async (c) => {
       AND (SELECT COUNT(1) FROM room_users ru3 WHERE ru3.room_id = r.id) > 1
     `;
 
-    const [countRes, listRes] = await Promise.all([
+    const [countBatch, listRes] = await c.env.DB.batch<any>([
       c.env.DB
         .prepare('SELECT COUNT(1) as total FROM users WHERE id > 0 AND COALESCE(is_guest, 0) = 0 AND nickname LIKE ?')
-        .bind(nicknamePattern)
-        .first<{ total: number }>(),
+        .bind(nicknamePattern),
       c.env.DB
         .prepare(
           `SELECT u.id, u.nickname, u.avatar_url, u.openid, u.created_at, u.status,
@@ -578,8 +574,8 @@ adminRoutes.get('/api/admin/users', async (c) => {
            LIMIT ? OFFSET ?`
         )
         .bind(nicknamePattern, pageSize, offset)
-        .all<any>()
     ]);
+    const countRes = countBatch.results[0] as { total: number } | undefined;
 
     return jsonOk({
       list: listRes.results || [],

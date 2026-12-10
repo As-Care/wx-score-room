@@ -1,10 +1,11 @@
 import { createRouter, createWebHistory } from 'vue-router';
-import Login from '../views/Login.vue';
-import Dashboard from '../views/Dashboard.vue';
-import Rooms from '../views/Rooms.vue';
-import Users from '../views/Users.vue';
-import Overview from '../views/Overview.vue';
-import Settings from '../views/Settings.vue';
+
+const Login = () => import('../views/Login.vue');
+const Dashboard = () => import('../views/Dashboard.vue');
+const Rooms = () => import('../views/Rooms.vue');
+const Users = () => import('../views/Users.vue');
+const Overview = () => import('../views/Overview.vue');
+const Settings = () => import('../views/Settings.vue');
 
 const routes = [
   {

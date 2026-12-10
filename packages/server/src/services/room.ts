@@ -132,13 +132,15 @@ const inactiveMultiRoom = `status = 0
 /**
  * 统一拉取房间完整快照（供 poll 与 WebSocket 广播复用）
  */
-export function fetchRoomFullState(db: D1Database, roomId: number): Promise<RoomFullState | null> {
-  return fetchRoomState(db, roomId, false);
+export async function fetchRoomFullState(db: D1Database, roomId: number): Promise<RoomFullState | null> {
+  const state = await fetchRoomState(db, roomId, false);
+  if (!state || 'forbidden' in state) return null;
+  return state as RoomFullState;
 }
 
-export async function fetchRoomState(db: D1Database, roomId: number, paged: boolean) {
-  // 版本号、余额和流水必须来自同一事务，避免并发记分时读到跨版本的账单。
-  const [roomRes, playersRes, txRes, counts, totals] = await db.batch<Record<string, unknown>>([
+export async function fetchRoomState(db: D1Database, roomId: number, paged: boolean, memberUserId?: number) {
+  // 版本号、余额、成员权限和流水必须来自同一事务，避免并发记分时读到跨版本的账单。
+  const statements: D1PreparedStatement[] = [
     db.prepare('SELECT * FROM rooms WHERE id = ?').bind(roomId),
     db
       .prepare(
@@ -169,12 +171,30 @@ export async function fetchRoomState(db: D1Database, roomId: number, paged: bool
          WHERE t.room_id = ?
          ORDER BY t.created_at DESC, t.id DESC`
       )
-      .bind(roomId),
-    ...(paged ? [prepareBillCounts(db, roomId), preparePlayerBillTotals(db, roomId)] : [])
-  ]);
+      .bind(roomId)
+  ];
+  if (paged) {
+    statements.push(prepareBillCounts(db, roomId), preparePlayerBillTotals(db, roomId));
+  }
+  const memberStmtIndex = memberUserId !== undefined ? statements.length : -1;
+  if (memberUserId !== undefined) {
+    statements.push(
+      db.prepare('SELECT has_viewed_settle FROM room_users WHERE room_id = ? AND user_id = ?').bind(roomId, memberUserId)
+    );
+  }
+
+  const results = await db.batch<Record<string, unknown>>(statements);
+  const [roomRes, playersRes, txRes] = results;
 
   const room = roomRes.results[0] as unknown as RoomRow | undefined;
   if (!room) return null;
+
+  const memberRow = memberStmtIndex >= 0
+    ? (results[memberStmtIndex].results[0] as { has_viewed_settle?: number } | undefined)
+    : undefined;
+  if (memberUserId !== undefined && !memberRow) {
+    return { forbidden: true as const };
+  }
 
   room.total_tea_money = roundScore(room.total_tea_money);
   room.tea_money_per_tx = roundScore(room.tea_money_per_tx);
@@ -187,12 +207,16 @@ export async function fetchRoomState(db: D1Database, roomId: number, paged: bool
 
   const players = playersRes.results as unknown as RoomPlayerRow[];
   const rows = txRes.results as unknown as TransactionRow[];
-  if (!paged) return { room, players, transactions: rows, teaProgress };
+  const extraMember = memberUserId !== undefined ? { has_viewed_settle: memberRow?.has_viewed_settle || 0 } : {};
+  if (!paged) return { room, players, transactions: rows, teaProgress, ...extraMember };
+  const counts = results[3];
+  const totals = results[4];
   const stats = counts.results[0];
   return {
     room, players, teaProgress,
     ...formatBillPage(rows, Number(stats.valid_count)),
-    bill_stats: { ...stats, player_totals: totals.results }
+    bill_stats: { ...stats, player_totals: totals.results },
+    ...extraMember
   };
 }
 

@@ -2,6 +2,9 @@ name = "wx-score-room"
 main = "src/index.ts"
 compatibility_date = "2023-05-18"
 
+[placement]
+mode = "smart"
+
 [vars]
 WX_APPID = "wx4681bcb28c372453"
 

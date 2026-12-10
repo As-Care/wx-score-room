@@ -593,3 +593,53 @@ test('小程序与后台都保留同名收分人，同时隐藏系统茶水金�
     assert.deepEqual(calculateSettleSchemes(players, 2, 2), [{ from: '甲', to: '茶水金库', amount: 10 }]);
   }
 });
+
+test('战绩中心先秒出本地缓存再静默刷新，忽略过期的筛选回包', async () => {
+  const storage = new Map();
+  const requests = [];
+  const runtime = {
+    getStorageSync: key => structuredClone(storage.get(key) ?? ''),
+    setStorageSync: (key, value) => storage.set(key, structuredClone(value)),
+    removeStorageSync: key => storage.delete(key),
+    request: req => requests.push(req)
+  };
+
+  const first = createClient('profile', runtime);
+  first.app.globalData.userInfo = { id: 7, nickname: '阿龙', avatar_url: '' };
+  first.page.onLoad();
+  assert.equal(requests.length, 1);
+  respond(requests[0], {
+    history: [{ room_id: 10, room_code: 'AAA111', owner_id: 7, final_score: 20, accumulated_tea_money: 0, created_at: '2026-12-10 04:00:00' }],
+    friends: [{ friend_id: 8, nickname: '牌友', avatar_url: '', play_count: 1, net_score: -20 }],
+    summary: { total: 1, wins: 1, losses: 0, total_score: 20 }
+  });
+  await new Promise(setImmediate);
+
+  // 二次进入：未等网络返回即 0ms 渲染上次缓存，同时静默拉新数据
+  const second = createClient('profile', runtime);
+  second.app.globalData.userInfo = { id: 7, nickname: '阿龙', avatar_url: '' };
+  second.page.onLoad();
+  assert.equal(second.page.data.totalScore, 20);
+  assert.equal(second.page.data.historyRooms.length, 1);
+  assert.equal(second.page.data.isLoading, false);
+  assert.equal(requests.length, 2);
+
+  // 切到“本周”后，上一条“全部”的迟到回包不能覆盖当前“本周”结果
+  second.page.switchTimeRange({ currentTarget: { dataset: { key: 'week' } } });
+  assert.equal(requests.length, 3);
+  respond(requests[2], {
+    history: [],
+    friends: [],
+    summary: { total: 0, wins: 0, losses: 0, total_score: 0 }
+  });
+  await new Promise(setImmediate);
+  respond(requests[1], {
+    history: [{ room_id: 99, room_code: 'OLD999', owner_id: 7, final_score: 99, accumulated_tea_money: 0, created_at: '2026-12-10 04:00:00' }],
+    friends: [],
+    summary: { total: 1, wins: 1, losses: 0, total_score: 99 }
+  });
+  await new Promise(setImmediate);
+  assert.equal(second.page.data.timeRange, 'week');
+  assert.equal(second.page.data.totalScore, 0);
+  assert.equal(second.page.data.historyRooms.length, 0);
+});

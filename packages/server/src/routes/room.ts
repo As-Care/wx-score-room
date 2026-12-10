@@ -556,13 +556,40 @@ roomRoutes.get('/api/room/poll', async (c) => {
       return jsonErr(400, '缺失房间ID');
     }
 
-    const [room, member] = await Promise.all([
-      c.env.DB.prepare('SELECT id, version FROM rooms WHERE id = ?').bind(roomId).first<RoomRow>(),
+    const billPaged = c.req.query('bill_paged') === '1';
+
+    // 首屏进房或下拉强刷（local_version <= 0）：单次 D1 batch 同时校验成员权限并拉取完整快照，减少一整轮 RPC 往返。
+    if (localVersion <= 0) {
+      const fullState = await fetchRoomState(c.env.DB, roomId, billPaged, user.id);
+      if (!fullState) {
+        return jsonErr(404, '房间不存在');
+      }
+      if ('forbidden' in fullState) {
+        return jsonErr(403, '您不是该房间成员，无权查看账单');
+      }
+      if (fullState.room.version === localVersion) {
+        return jsonOk({
+          has_update: false,
+          room: null,
+          players: null,
+          transactions: null,
+          has_viewed_settle: fullState.has_viewed_settle || 0
+        });
+      }
+      return jsonOk({
+        has_update: true,
+        ...fullState
+      });
+    }
+
+    const [roomRes, memberRes] = await c.env.DB.batch<any>([
+      c.env.DB.prepare('SELECT id, version FROM rooms WHERE id = ?').bind(roomId),
       c.env.DB
         .prepare('SELECT has_viewed_settle FROM room_users WHERE room_id = ? AND user_id = ?')
         .bind(roomId, user.id)
-        .first<{ has_viewed_settle: number }>()
     ]);
+    const room = roomRes.results[0] as RoomRow | undefined;
+    const member = memberRes.results[0] as { has_viewed_settle: number } | undefined;
 
     if (!room) {
       return jsonErr(404, '房间不存在');
@@ -583,8 +610,8 @@ roomRoutes.get('/api/room/poll', async (c) => {
       });
     }
 
-    const fullState = await fetchRoomState(c.env.DB, roomId, c.req.query('bill_paged') === '1');
-    if (!fullState) {
+    const fullState = await fetchRoomState(c.env.DB, roomId, billPaged);
+    if (!fullState || 'forbidden' in fullState) {
       return jsonErr(404, '房间不存在');
     }
 

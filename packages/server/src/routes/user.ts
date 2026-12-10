@@ -276,7 +276,7 @@ userRoutes.get('/api/user/history', async (c) => {
     const rangeSql = cutoffUtc ? 'AND r.created_at >= ?' : '';
     const rangeBind = cutoffUtc ? [cutoffUtc] : [];
 
-    const [history, friends, summary] = await Promise.all([
+    const [history, friends, summaryRes] = await c.env.DB.batch<any>([
       c.env.DB
         .prepare(
           `SELECT r.id as room_id, r.room_code, r.owner_id, u.nickname as owner_nickname,
@@ -306,8 +306,7 @@ userRoutes.get('/api/user/history', async (c) => {
            ORDER BY r.created_at DESC
            LIMIT ? OFFSET ?`
         )
-        .bind(user.id, ...rangeBind, limit, offset)
-        .all<any>(),
+        .bind(user.id, ...rangeBind, limit, offset),
 
       // 共同对局战友榜：仅统计已结束且产生有效记分的多人房间，排除系统账号与房内临时虚拟牌友
       c.env.DB
@@ -330,8 +329,7 @@ userRoutes.get('/api/user/history', async (c) => {
            GROUP BY fu.user_id, u.nickname, u.avatar_url
            ORDER BY play_count DESC`
         )
-        .bind(user.id, user.id, ...rangeBind)
-        .all<any>(),
+        .bind(user.id, user.id, ...rangeBind),
 
       c.env.DB
         .prepare(
@@ -348,8 +346,8 @@ userRoutes.get('/api/user/history', async (c) => {
              AND (SELECT COUNT(1) FROM room_users ru3 WHERE ru3.room_id = r.id) > 1`
         )
         .bind(user.id, ...rangeBind)
-        .first<any>()
     ]);
+    const summary = summaryRes.results[0];
 
     const historyWithExpire = (history.results || []).map((r: any) => {
       let expireMinutes: number | null = null;

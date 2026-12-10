@@ -45,6 +45,59 @@ Page({
   _hasLoadedOnce: false,
   _openedSwipeRoomId: null,
   _deletingRoom: false,
+  _requestSeq: 0,
+
+  getProfileCacheKey: function (range) {
+    const userId = app.globalData.userInfo?.id;
+    if (!userId) return '';
+    return `profileHistoryCache_${userId}_${range || 'all'}`;
+  },
+
+  hydrateFromCache: function (range) {
+    const key = this.getProfileCacheKey(range);
+    if (!key) return false;
+    try {
+      const cached = wx.getStorageSync(key);
+      if (!cached || !Array.isArray(cached.historyRooms) || !Array.isArray(cached.rawFriendsList)) return false;
+      const sortAsc = this.data.sortAscending;
+      const sortedFriends = [...cached.rawFriendsList].sort((a, b) =>
+        sortAsc ? a.net_score - b.net_score : b.net_score - a.net_score
+      );
+      this.setData({
+        historyRooms: cached.historyRooms,
+        hasOwnedRoom: cached.historyRooms.some((r) => r.is_owner),
+        friendsList: sortedFriends,
+        rawFriendsList: cached.rawFriendsList,
+        wins: cached.wins || 0,
+        losses: cached.losses || 0,
+        totalGames: cached.totalGames || 0,
+        winRate: cached.winRate || 0,
+        totalScore: sanitizeScore(cached.totalScore),
+        hasMore: cached.hasMore !== false
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  },
+
+  saveProfileCache: function (range, snapshot) {
+    const key = this.getProfileCacheKey(range);
+    if (!key) return;
+    try {
+      wx.setStorageSync(key, snapshot);
+    } catch {}
+  },
+
+  clearProfileCaches: function () {
+    const userId = app.globalData.userInfo?.id;
+    if (!userId) return;
+    for (const item of this.data.timeRanges) {
+      try {
+        wx.removeStorageSync(`profileHistoryCache_${userId}_${item.key}`);
+      } catch {}
+    }
+  },
 
   onLoad: function () {
     const theme = app.globalData.theme || 'light';
@@ -55,6 +108,7 @@ Page({
     });
 
     this._hasLoadedOnce = true;
+    this.hydrateFromCache(this.data.timeRange);
     this.loadProfileData(true, false);
   },
 
@@ -94,7 +148,7 @@ Page({
   },
 
   loadProfileData: function (isRefresh = false, isPullDown = false) {
-    if (this.data.isLoading) return;
+    if (!isRefresh && this.data.isLoading) return;
 
     let targetPage = this.data.page;
     if (isRefresh) {
@@ -107,15 +161,19 @@ Page({
 
     if (!isRefresh && !this.data.hasMore) return;
 
-    this.setData({ isLoading: true });
+    const seq = ++this._requestSeq;
+    const silentSWR = isRefresh && !isPullDown && this.data.historyRooms.length > 0;
+    this.setData({ isLoading: !silentSWR });
     const limit = this.data.limit;
     const range = this.data.timeRange || 'all';
 
     app.request({
       url: `/api/user/history?page=${targetPage}&limit=${limit}&range=${range}`,
       method: 'GET',
-      loading: false
+      loading: false,
+      silent: silentSWR
     }).then((data) => {
+      if (seq !== this._requestSeq) return;
       const myId = app.globalData.userInfo ? app.globalData.userInfo.id : 0;
       const formattedHistory = (data.history || []).map((item) => ({
         ...item,
@@ -175,11 +233,25 @@ Page({
         page: targetPage + 1
       });
 
+      if (isRefresh && targetPage === 1) {
+        this.saveProfileCache(range, {
+          historyRooms: formattedHistory,
+          rawFriendsList: rankedList,
+          wins,
+          losses,
+          totalGames: total,
+          winRate,
+          totalScore,
+          hasMore: hasMoreData
+        });
+      }
+
       if (isRefresh) wx.stopPullDownRefresh();
       if (isPullDown) {
         wx.showToast({ title: '战绩已刷新', icon: 'success', duration: 800 });
       }
     }).catch((err) => {
+      if (seq !== this._requestSeq) return;
       this.setData({ isLoading: false });
       console.error('拉取战绩数据失败', err);
       if (isRefresh) wx.stopPullDownRefresh();
@@ -188,7 +260,7 @@ Page({
 
   switchTimeRange: function (e) {
     const key = e.currentTarget.dataset.key;
-    if (!key || key === this.data.timeRange || this.data.isLoading) return;
+    if (!key || key === this.data.timeRange) return;
     const found = this.data.timeRanges.find((r) => r.key === key);
     this.setData(
       {
@@ -196,6 +268,9 @@ Page({
         timeRangeLabel: found ? found.label : '全部'
       },
       () => {
+        if (!this.hydrateFromCache(key)) {
+          this.setData({ historyRooms: [], friendsList: [], rawFriendsList: [] });
+        }
         this.loadProfileData(true, false);
       }
     );
@@ -337,6 +412,7 @@ Page({
         }).then(() => {
           instance.close();
           this._openedSwipeRoomId = null;
+          this.clearProfileCaches();
           wx.showToast({ title: '房间已删除', icon: 'success' });
           this.loadProfileData(true, false);
         }).catch(() => {
