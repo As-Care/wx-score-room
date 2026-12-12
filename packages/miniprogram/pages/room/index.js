@@ -1,15 +1,24 @@
 const app = getApp();
 const { sanitizeScore, formatTransactionsList, parseUtcTimestamp, formatDurationText } = require('../../utils/format');
+// 使用顶层静态引用，确保微信编译器在过滤未使用文件时保留所有房间模块。
+const createConnectionMethods = require('./connection');
+const createBillsMethods = require('./bills');
+const createMembersMethods = require('./members');
+const createRemarksMethods = require('./remarks');
+const createTeaMethods = require('./tea');
+const createScoringMethods = require('./scoring');
+const createSettlementMethods = require('./settlement');
+const createTrendMethods = require('./trend');
 
 Page({
-  ...require('./connection')(app, wx),
-  ...require('./bills')(app),
-  ...require('./members')(app, wx),
-  ...require('./remarks')(app, wx),
-  ...require('./tea')(app, wx),
-  ...require('./scoring')(app, wx),
-  ...require('./settlement')(app, wx),
-  ...require('./trend')(app, wx),
+  ...createConnectionMethods(app, wx),
+  ...createBillsMethods(app),
+  ...createMembersMethods(app, wx),
+  ...createRemarksMethods(app, wx),
+  ...createTeaMethods(app, wx),
+  ...createScoringMethods(app, wx),
+  ...createSettlementMethods(app, wx),
+  ...createTrendMethods(app, wx),
 
   data: {
     statusBarHeight: 20,
@@ -240,6 +249,7 @@ Page({
     ) {
       if (!this._kickedHandled) {
         this._kickedHandled = true;
+        this.stopDurationTimer();
         this.clearDormancyTimer();
         this.closeWebSocket();
         wx.showModal({

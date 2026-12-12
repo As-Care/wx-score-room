@@ -212,6 +212,7 @@ module.exports = (app, wx) => ({
           loading: true,
           loadingTitle: '正在退出...'
         }).then(() => {
+          this.stopDurationTimer();
           this.clearDormancyTimer();
           this.closeWebSocket();
           wx.showToast({ title: '已退出房间', icon: 'success', duration: 800 });

@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { readFileSync } = require('node:fs');
+const { readFileSync, readdirSync, existsSync } = require('node:fs');
 const { createRequire } = require('node:module');
 const { resolve, dirname } = require('node:path');
 const { runInNewContext } = require('node:vm');
@@ -858,4 +858,169 @@ test('战绩翻页只追加记录，保留首页的统计和好友排名', async
   assert.equal(page.data.totalGames, 2);
   assert.equal(page.data.friendsList, friends);
   assert.equal(page.data.hasOwnedRoom, true);
+});
+
+test('小程序静态依赖检查：所有本地 require、WXML include 和 WXSS @import 均有效且兼容过滤未使用文件', () => {
+  const base = resolve(__dirname, '../packages/miniprogram');
+  const skipDirs = new Set(['node_modules', 'miniprogram_npm']);
+  const files = [];
+  (function walk(dir) {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (skipDirs.has(entry.name)) continue;
+      const full = resolve(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else files.push(full);
+    }
+  })(base);
+
+  for (const file of files) {
+    if (file.endsWith('components/ec-canvas/echarts.js')) continue;
+    const content = readFileSync(file, 'utf8');
+    if (file.endsWith('.js')) {
+      // 禁止立即调用 require('...')(...) 或对象展开 ...require(...)，避免微信开启 ignoreUploadUnusedFiles 时漏打包模块
+      assert.doesNotMatch(
+        content,
+        /\.\.\.\s*require\s*\(|require\s*\(\s*['"][^'"]+['"]\s*\)\s*\(/,
+        `${file} 使用了微信静态分析可能忽略的链式 require 调用`
+      );
+      for (const [, , spec] of content.matchAll(/\brequire\s*\(\s*(['"])([^'"]+)\1\s*\)/g)) {
+        if (!spec.startsWith('.')) continue;
+        const target = resolve(dirname(file), spec);
+        const found = existsSync(target) || existsSync(target + '.js') || existsSync(resolve(target, 'index.js'));
+        assert.ok(found, `${file} 中的 require('${spec}') 目标不存在`);
+      }
+    } else if (file.endsWith('.wxml')) {
+      for (const [, spec] of content.matchAll(/<(?:include|import)\s+src="([^"]+)"/g)) {
+        assert.ok(existsSync(resolve(dirname(file), spec)), `${file} 中的 WXML 引用 ${spec} 不存在`);
+      }
+    } else if (file.endsWith('.wxss')) {
+      for (const [, , spec] of content.matchAll(/@import\s+(['"])([^'"]+)\1\s*;/g)) {
+        assert.ok(existsSync(resolve(dirname(file), spec)), `${file} 中的 WXSS 引用 ${spec} 不存在`);
+      }
+    }
+  }
+});
+
+test('房间页完整交互：茶水配置、虚拟牌友代记与改名、成员移出与退房、被移出清理定时器、二维码与结算校验', async () => {
+  const requests = [];
+  const modals = [];
+  const toasts = [];
+  const launches = [];
+  const clipboard = [];
+  const { app, page } = createClient('room', {
+    request(req) { requests.push(req); },
+    showModal(opt) { modals.push(opt); opt.success?.({ confirm: true }); },
+    showToast(opt) { toasts.push(opt.title); },
+    reLaunch(opt) { launches.push(opt.url); },
+    setClipboardData(opt) { clipboard.push(opt.data); opt.success?.(); }
+  });
+
+  app.globalData.userInfo = { id: 1, nickname: '房主甲', avatar_url: '' };
+  page.onLoad({ room_id: '8', room_code: 'RM8888', is_owner: 'true', status: '0' });
+  page.applyRoomData({
+    room: { id: 8, room_code: 'RM8888', owner_id: 1, version: 2, status: 0, total_tea_money: 0, tea_money_per_tx: 0, accumulated_tea_money: 0, tea_mode: 0 },
+    players: [
+      { user_id: 1, nickname: '房主甲', score: 0, is_guest: 0, has_tx: 0 },
+      { user_id: 2, nickname: '牌友乙', score: 0, is_guest: 0, has_tx: 0 },
+      { user_id: 3, nickname: '老王', score: 0, is_guest: 1, has_tx: 0 }
+    ],
+    transactions: []
+  });
+
+  // 1. 二维码弹窗与复制房号
+  page.showQRCodePopup();
+  assert.equal(page.data.showQRCode, true);
+  assert.match(requests[0].url, /\/api\/room\/qrcode\?room_code=RM8888/);
+  respond(requests.shift(), { qrCodeUrl: 'https://cdn.example/qr.png' });
+  await new Promise(setImmediate);
+  assert.equal(page.data.qrCodeUrl, 'https://cdn.example/qr.png');
+  page.showQRCodePopup();
+  assert.equal(requests.length, 0);
+  page.copyRoomCode();
+  assert.equal(clipboard[0], 'RM8888');
+  page.onCloseQRCode();
+  assert.equal(page.data.showQRCode, false);
+
+  // 2. 设置茶水规则（百分比模式 + 小数规范化）
+  page.showTeaPopup();
+  page.onTotalTeaChange({ detail: '50.129' });
+  assert.equal(page.data.inputTotalTea, '50.12');
+  page.changeTeaMode({ currentTarget: { dataset: { mode: '1' } } });
+  page.onPerTxTeaChange({ detail: '10' });
+  page.submitTeaConfig();
+  assert.match(requests[0].url, /\/api\/room\/set-tea$/);
+  assert.deepEqual({ ...requests[0].data }, { room_id: 8, total_tea_money: 50.12, tea_money_per_tx: 10, tea_mode: 1 });
+  respond(requests.shift(), { ok: true });
+  await new Promise(setImmediate);
+  assert.equal(page.data.showTeaModal, false);
+
+  // 3. 虚拟牌友添加与改名
+  page.showAddGuestPopup();
+  page.onGuestNicknameChange({ detail: '三叔' });
+  page.submitAddGuest();
+  assert.match(requests[0].url, /\/api\/room\/guest\/add$/);
+  assert.deepEqual({ ...requests[0].data }, { room_id: 8, nickname: '三叔' });
+  respond(requests.shift(), { ok: true });
+  await new Promise(setImmediate);
+  assert.equal(page.data.showAddGuestModal, false);
+
+  page.onOpenRenameGuest({ currentTarget: { dataset: { user: page.data.guestPlayers[0] } } });
+  page.onRenameGuestInput({ detail: '王叔' });
+  page.submitRenameGuest();
+  assert.match(requests[0].url, /\/api\/room\/guest\/rename$/);
+  assert.deepEqual({ ...requests[0].data }, { room_id: 8, target_user_id: 3, nickname: '王叔' });
+  respond(requests.shift(), { ok: true });
+  await new Promise(setImmediate);
+  assert.equal(page.data.showRenameGuestModal, false);
+
+  // 4. 房主代虚拟牌友出分模式切换与快捷分值
+  page.onOpenGuestProxyScore({ currentTarget: { dataset: { user: page.data.guestPlayers[0] } } });
+  assert.equal(page.data.scoreMode, 'guest_pay_out');
+  assert.equal(page.data.selectedPayerId, 3);
+  page.onSelectProxyRecipient({ currentTarget: { dataset: { id: '2' } } });
+  assert.equal(page.data.proxyRecipientId, 2);
+  page.onQuickScoreTap({ currentTarget: { dataset: { val: '20' } } });
+  assert.equal(page.data.inputScore, '20');
+  page.switchScoreMode({ currentTarget: { dataset: { mode: 'pay_to_target' } } });
+  assert.equal(page.data.scoreMode, 'pay_to_target');
+  assert.equal(page.data.selectedPayerId, 1);
+  page.onCloseScorePopup();
+
+  // 5. 移出成员与转让房主
+  page.onKickMember({ currentTarget: { dataset: { user: page.data.players[1] } } });
+  assert.match(requests[0].url, /\/api\/room\/kick$/);
+  assert.deepEqual({ ...requests[0].data }, { room_id: 8, target_user_id: 2 });
+  respond(requests.shift(), { ok: true });
+  await new Promise(setImmediate);
+
+  page.onTransferOwner({ currentTarget: { dataset: { user: page.data.players[1] } } });
+  assert.match(requests[0].url, /\/api\/room\/transfer-owner$/);
+  assert.deepEqual({ ...requests[0].data }, { room_id: 8, target_user_id: 2 });
+  respond(requests.shift(), { ok: true });
+  await new Promise(setImmediate);
+
+  // 6. 成为普通成员后被移出时，应停止对局时长定时器并返回大厅
+  page.startDurationTimer();
+  assert.ok(page.durationTimer);
+  page.applyRoomData({
+    room: { id: 8, room_code: 'RM8888', owner_id: 2, version: 3, status: 0, total_tea_money: 0, tea_money_per_tx: 0, accumulated_tea_money: 0 },
+    players: [{ user_id: 2, nickname: '牌友乙', score: 0, is_guest: 0, has_tx: 0 }],
+    transactions: []
+  });
+  assert.equal(page._kickedHandled, true);
+  assert.equal(page.durationTimer, null);
+  assert.equal(launches[0], '/pages/index/index');
+
+  // 7. 普通成员主动退房同样停止定时器并返回大厅
+  page._kickedHandled = false;
+  page.data.isOwner = false;
+  page.data.roomInfo = { id: 8, status: 0 };
+  page.startDurationTimer();
+  assert.ok(page.durationTimer);
+  page.onLeaveRoom();
+  assert.match(requests[0].url, /\/api\/room\/leave$/);
+  respond(requests.shift(), { ok: true });
+  await new Promise(setImmediate);
+  assert.equal(page.durationTimer, null);
+  page.onUnload();
 });

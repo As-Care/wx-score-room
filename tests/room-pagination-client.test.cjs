@@ -340,3 +340,42 @@ test('首次拿不到画布时收起提示，重试复用走势数据', async ()
   assert.equal(page._trend, cached);
   assert.equal(requests.length, 0);
 });
+
+test('ec-canvas 等待新旧画布 setData 完成后再查询节点，导出失败时安全回调 fail', () => {
+  const ecPath = resolve(__dirname, '../packages/miniprogram/components/ec-canvas/ec-canvas.js');
+  const load = createRequire(ecPath);
+  const { transformSync } = createRequire(resolve(__dirname, '../packages/server/package.json'))('esbuild');
+  const code = transformSync(readFileSync(ecPath, 'utf8'), { format: 'cjs' }).code;
+  let definition;
+  let queried = false;
+  let pendingRender;
+  const wx = {
+    getSystemInfoSync: () => ({ platform: 'ios', pixelRatio: 2, SDKVersion: '3.0.0' }),
+    createSelectorQuery: () => ({
+      in() { return this; },
+      select() { return this; },
+      fields() { return this; },
+      exec(done) { queried = true; done([null]); }
+    })
+  };
+  runInNewContext(code, { Component(value) { definition = value; }, require: load, wx, console });
+  const component = {
+    ...definition.methods,
+    data: { isUseNewCanvas: false, forceUseOldCanvas: false, ec: { lazyLoad: true } },
+    setData(changes, done) {
+      Object.assign(this.data, changes);
+      pendingRender = done;
+    }
+  };
+  let callbackArg = 'unset';
+  component.init(arg => { callbackArg = arg; });
+  assert.equal(component.data.isUseNewCanvas, true);
+  assert.equal(queried, false);
+  pendingRender();
+  assert.equal(queried, true);
+  assert.equal(callbackArg, null);
+
+  let failErr = null;
+  component.canvasToTempFilePath({ fail(err) { failErr = err; } });
+  assert.match(failErr.errMsg, /canvas node not found/);
+});

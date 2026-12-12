@@ -3,8 +3,9 @@
   show="{{ showSettleReport }}"
   round
   closeable
+  z-index="{{ 1200 }}"
   bind:close="onCloseSettleReport"
-  custom-style="width: 85%; padding: 40rpx; border-radius: 40rpx; background: {{theme === 'dark' ? 'radial-gradient(circle at 50% 30%, #1c2c28 0%, #121d1a 100%)' : 'radial-gradient(circle at 50% 30%, #f7f9f8 0%, #edf2f0 100%)'}}; margin-top: 30rpx !important;"
+  custom-style="width: 85%; padding: 40rpx; border-radius: 40rpx; background: {{theme === 'dark' ? 'radial-gradient(circle at 50% 30%, #1c2c28 0%, #121d1a 100%)' : 'radial-gradient(circle at 50% 30%, #f7f9f8 0%, #edf2f0 100%)'}};"
 >
   <view class="settle-popup-content flex-column flex-center {{theme === 'dark' ? 'theme-dark' : ''}}">
     <view class="crown-box flex-center">👑</view>
@@ -12,7 +13,7 @@
     <text class="settle-duration-meta" wx:if="{{matchDurationText || validTxCount > 0}}">⏱ 耗时 {{matchDurationText || '不到1分钟'}} · 共 {{validTxCount}} 笔有效记分</text>
 
     <!-- 滚动视图包容大赢家、排行榜和结算方案，防小屏幕溢出 -->
-    <scroll-view scroll-y="true" style="max-height: 55vh; width: 100%;">
+    <scroll-view scroll-y="true" style="max-height: 50vh; width: 100%;">
       <!-- MVP 荣誉位 -->
       <view class="mvp-box flex-column flex-center" wx:if="{{mvpPlayer}}">
         <view class="mvp-avatar-box flex-center">
