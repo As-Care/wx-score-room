@@ -104,10 +104,17 @@ export async function deleteRoomCascade(
   condition = '1',
   bindings: Array<string | number> = []
 ): Promise<boolean> {
-  // 在流水与成员仍完整时判断能否删房。D1 在本批事务结束时统一检查外键。
-  const roomGone = 'NOT EXISTS (SELECT 1 FROM rooms WHERE id = ?)';
   const [, deleted] = await db.batch([
     db.prepare('PRAGMA defer_foreign_keys = ON'),
+    ...prepareRoomDeletion(db, roomId, condition, bindings)
+  ]);
+  return deleted.meta.changes === 1;
+}
+
+function prepareRoomDeletion(db: D1Database, roomId: number, condition: string, bindings: (string | number)[]) {
+  // 在流水与成员仍完整时判断能否删房。D1 在本批事务结束时统一检查外键。
+  const roomGone = 'NOT EXISTS (SELECT 1 FROM rooms WHERE id = ?)';
+  return [
     db.prepare(`DELETE FROM rooms WHERE id = ? AND (${condition})`).bind(roomId, ...bindings),
     db.prepare(`DELETE FROM transactions WHERE room_id = ? AND ${roomGone}`).bind(roomId, roomId),
     db.prepare(`DELETE FROM room_users WHERE room_id = ? AND ${roomGone}`).bind(roomId, roomId),
@@ -116,16 +123,19 @@ export async function deleteRoomCascade(
                 AND NOT EXISTS (SELECT 1 FROM room_users WHERE user_id = users.id)
                 AND NOT EXISTS (SELECT 1 FROM transactions WHERE from_user_id = users.id OR to_user_id = users.id)`)
       .bind(`guest_r${roomId}_*`, roomId)
-  ]);
-  return deleted.meta.changes === 1;
+  ];
 }
 
+// 查询中统一使用 rooms r，写入时仍复核真实流水。
+export const roomHasValidTx = `COALESCE(r.valid_bill_count > 0,
+  EXISTS (SELECT 1 FROM transactions t WHERE t.room_id = r.id AND t.is_undone = 0))`;
+
 export const singleEmptyRoom = `status = 0
-  AND (SELECT COUNT(*) FROM room_users WHERE room_id = rooms.id) <= 1
+  AND NOT EXISTS (SELECT 1 FROM room_users WHERE room_id = rooms.id LIMIT 1 OFFSET 1)
   AND NOT EXISTS (SELECT 1 FROM transactions WHERE room_id = rooms.id AND is_undone = 0)`;
 export const expiredSingleRoom = `${singleEmptyRoom} AND created_at < datetime('now', ?)`;
 const inactiveMultiRoom = `status = 0
-  AND (SELECT COUNT(*) FROM room_users WHERE room_id = rooms.id) > 1
+  AND EXISTS (SELECT 1 FROM room_users WHERE room_id = rooms.id LIMIT 1 OFFSET 1)
   AND datetime(COALESCE((SELECT MAX(created_at) FROM transactions WHERE room_id = rooms.id AND is_undone = 0),
                         rooms.created_at)) < datetime('now', ?)`;
 
@@ -145,13 +155,7 @@ export async function fetchRoomState(db: D1Database, roomId: number, paged: bool
     db
       .prepare(
         `SELECT ru.user_id, COALESCE(u.nickname, '玩家 #' || ru.user_id) as nickname, u.avatar_url, ROUND(ru.score, 2) as score,
-                COALESCE(u.is_guest, 0) as is_guest,
-                CASE WHEN EXISTS (
-                  SELECT 1 FROM transactions t
-                  WHERE t.room_id = ru.room_id
-                    AND t.is_undone = 0
-                    AND (t.from_user_id = ru.user_id OR t.to_user_id = ru.user_id)
-                ) THEN 1 ELSE 0 END as has_tx
+                COALESCE(u.is_guest, 0) as is_guest
          FROM room_users ru
          LEFT JOIN users u ON ru.user_id = u.id
          WHERE ru.room_id = ?
@@ -208,6 +212,18 @@ export async function fetchRoomState(db: D1Database, roomId: number, paged: bool
   const players = playersRes.results as unknown as RoomPlayerRow[];
   const rows = txRes.results as unknown as TransactionRow[];
   const extraMember = memberUserId !== undefined ? { has_viewed_settle: memberRow?.has_viewed_settle || 0 } : {};
+  // 复用已读取的成员统计或完整流水，避免每名成员再分别搜索一遍流水。
+  const participants = new Set<number>();
+  if (paged) {
+    for (const row of results[4].results) participants.add(Number(row.user_id));
+  } else {
+    for (const tx of rows) {
+      if (tx.is_undone !== 0) continue;
+      participants.add(tx.from_user_id);
+      participants.add(tx.to_user_id);
+    }
+  }
+  for (const player of players) player.has_tx = Number(participants.has(player.user_id));
   if (!paged) return { room, players, transactions: rows, teaProgress, ...extraMember };
   const counts = results[3];
   const totals = results[4];
@@ -234,75 +250,73 @@ export async function broadcastRoomUpdate(roomId: number, roomDoNamespace: Durab
   }
 }
 
-/**
- * 清理超过系统配置时长（默认 30 分钟）且只有 <= 1 人的空置房间
- */
-export async function cleanupExpiredRooms(db: D1Database): Promise<{ deletedCount: number; roomIds: number[] }> {
-  try {
-    const configs = await getSystemConfigs(db);
-    const { singleExpireMinutes } = parseTimeoutMinutes(configs);
-    const modifier = `-${singleExpireMinutes} minutes`;
+// 普通请求仅检查本人相关房间。Cron 和管理员不传 userId，按主键分批处理全库。
+const CLEANUP_BATCH_SIZE = 8;
+const hasValidTx = 'EXISTS (SELECT 1 FROM transactions WHERE room_id = rooms.id AND is_undone = 0)';
 
-    const expiredRooms = await db.prepare(`SELECT id, version FROM rooms WHERE ${expiredSingleRoom}`)
-      .bind(modifier).all<{ id: number; version: number }>();
+async function processExpiredRooms(
+  db: D1Database, configs: SystemConfigMap, roomDo?: DurableObjectNamespace, userId?: number
+) {
+  const { singleExpireMinutes, multiAutoSettleMinutes } = parseTimeoutMinutes(configs);
+  // 管理员手动清理只删单人空房。定时任务和用户请求一次查出两类房间。
+  const condition = roomDo ? `(${expiredSingleRoom}) OR (${inactiveMultiRoom})` : expiredSingleRoom;
+  const modifiers = [`-${singleExpireMinutes} minutes`];
+  if (roomDo) modifiers.push(`-${multiAutoSettleMinutes} minutes`);
+  // 全库按活跃房间 ID 翻页。个人查询按主键查找，避免 SQLite 先扫描全站活跃房再排序。
+  const roomIndex = userId === undefined ? 'INDEXED BY idx_rooms_active_id' : 'NOT INDEXED';
+  const scope = userId === undefined ? '' : `AND id IN (
+    SELECT room_id FROM room_users WHERE user_id = ?
+    UNION SELECT id FROM rooms WHERE owner_id = ? AND status = 0
+  )`;
+  const deleted: number[] = [];
+  let after = 0;
+  while (true) {
+    const { results } = await db.prepare(`SELECT id, version, ${roomDo ? hasValidTx : '0'} AS has_tx
+      FROM rooms ${roomIndex} WHERE status = 0 AND id > ? ${scope} AND (${condition})
+      ORDER BY id LIMIT ${CLEANUP_BATCH_SIZE}`)
+      .bind(after, ...(userId === undefined ? [] : [userId, userId]), ...modifiers)
+      .all<{ id: number; version: number; has_tx: number }>();
+    if (!results.length) break;
 
-    const roomIds: number[] = [];
-    for (const room of expiredRooms.results) {
-      if (await deleteRoomCascade(db, room.id, `version = ? AND ${expiredSingleRoom}`, [room.version, modifier])) {
-        roomIds.push(room.id);
+    // 执行时重新检查版本、过期条件和有效流水，不能误删刚进人或刚记分的房间。
+    const statements = [db.prepare('PRAGMA defer_foreign_keys = ON')];
+    const positions = results.map(room => {
+      const index = statements.length;
+      if (room.has_tx) {
+        statements.push(db.prepare(`UPDATE rooms SET status = 1, version = version + 1
+          WHERE id = ? AND version = ? AND (${condition}) AND ${hasValidTx}`)
+          .bind(room.id, room.version, ...modifiers));
+      } else {
+        statements.push(...prepareRoomDeletion(db, room.id,
+          `version = ? AND (${condition}) AND NOT ${hasValidTx}`, [room.version, ...modifiers]));
       }
-    }
-    return { deletedCount: roomIds.length, roomIds };
-  } catch (err) {
-    console.error('[Cleanup] 清理超时房间出错:', err);
-    throw err;
+      return index;
+    });
+    const changes = await db.batch(statements);
+    const broadcasts: Promise<void>[] = [];
+    results.forEach((room, i) => {
+      if (!changes[positions[i]].meta.changes) return;
+      if (!room.has_tx) deleted.push(room.id);
+      else if (roomDo) broadcasts.push(broadcastRoomUpdate(room.id, roomDo));
+    });
+    await Promise.all(broadcasts);
+    if (results.length < CLEANUP_BATCH_SIZE) break;
+    after = results[results.length - 1].id;
   }
+  return deleted;
 }
 
-/**
- * 超时不活跃多人房间处理（默认 60 分钟）：
- * - 产生过有效流水的房间：自动结算并推送通知
- * - 0 有效流水的空局：直接清理删除，不留无效空记录
- */
-export async function autoSettleInactiveRooms(
-  db: D1Database,
-  roomDoNamespace?: DurableObjectNamespace
-): Promise<void> {
+export async function cleanupExpiredRooms(db: D1Database) {
+  const roomIds = await processExpiredRooms(db, await getSystemConfigs(db));
+  return { deletedCount: roomIds.length, roomIds };
+}
+
+export async function maintainRooms(env: Bindings, userId?: number) {
   try {
-    const configs = await getSystemConfigs(db);
-    const { multiAutoSettleMinutes } = parseTimeoutMinutes(configs);
-    const modifier = `-${multiAutoSettleMinutes} minutes`;
-
-    const inactiveRooms = await db
-      .prepare(
-        `SELECT id, version,
-                EXISTS (SELECT 1 FROM transactions WHERE room_id = rooms.id AND is_undone = 0) AS has_valid_tx
-         FROM rooms WHERE ${inactiveMultiRoom}`
-      )
-      .bind(modifier)
-      .all<{ id: number; version: number; has_valid_tx: number }>();
-
-    const results = inactiveRooms.results || [];
-    for (const r of results) {
-      if (!r.has_valid_tx) {
-        const noTransactions = 'NOT EXISTS (SELECT 1 FROM transactions WHERE room_id = rooms.id AND is_undone = 0)';
-        await deleteRoomCascade(db, r.id, `version = ? AND ${inactiveMultiRoom} AND ${noTransactions}`, [r.version, modifier]);
-        continue;
-      }
-
-      const updateRes = await db
-        .prepare(`UPDATE rooms SET status = 1, version = version + 1
-                  WHERE id = ? AND version = ? AND ${inactiveMultiRoom}
-                  AND EXISTS (SELECT 1 FROM transactions WHERE room_id = rooms.id AND is_undone = 0)`)
-        .bind(r.id, r.version, modifier)
-        .run();
-
-      if (updateRes.meta.changes > 0 && roomDoNamespace) {
-        await broadcastRoomUpdate(r.id, roomDoNamespace);
-      }
-    }
+    await processExpiredRooms(env.DB, await getSystemConfigs(env.DB), env.ROOM_DO, userId);
   } catch (err) {
-    console.error('[Auto Settle] 自动结算出错:', err);
+    console.error('[Cleanup] 清理与自动结算失败', err);
+    if (userId === undefined) throw err;
   }
 }
 

@@ -1,10 +1,10 @@
 import { Hono } from 'hono';
 import { ensureSchema } from '../db/schema';
 import {
-  autoSettleInactiveRooms,
-  cleanupExpiredRooms,
+  maintainRooms,
   getPublicAssetBase,
   getSystemConfigs,
+  roomHasValidTx,
   parseTimeoutMinutes
 } from '../services/room';
 import type { AppEnv, UserRow } from '../types';
@@ -106,10 +106,6 @@ userRoutes.get('/api/user/me', async (c) => {
       getSystemConfigs(c.env.DB)
     ]);
 
-    if (c.executionCtx?.waitUntil) {
-      c.executionCtx.waitUntil(cleanupExpiredRooms(c.env.DB).catch((e) => console.error('被动清理过期房间失败', e)));
-    }
-
     const { singleExpireMinutes } = parseTimeoutMinutes(configs);
 
     const [activeRoomRes, remarksRes] = await c.env.DB.batch<any>([
@@ -124,7 +120,7 @@ userRoutes.get('/api/user/me', async (c) => {
              AND NOT (
                r.created_at < datetime('now', ?)
                AND (SELECT COUNT(1) FROM room_users ru3 WHERE ru3.room_id = r.id) <= 1
-               AND NOT EXISTS (SELECT 1 FROM transactions t WHERE t.room_id = r.id AND t.is_undone = 0)
+               AND NOT ${roomHasValidTx}
              )
            ORDER BY r.id DESC
            LIMIT 1`
@@ -275,14 +271,6 @@ userRoutes.get('/api/user/history', async (c) => {
     await ensureSchema(c.env.DB);
     const user = await authenticateUser(c.req.raw, c.env);
 
-    if (c.executionCtx?.waitUntil) {
-      c.executionCtx.waitUntil(cleanupExpiredRooms(c.env.DB).catch((e) => console.error('被动清理过期房间失败', e)));
-      c.executionCtx.waitUntil(autoSettleInactiveRooms(c.env.DB, c.env.ROOM_DO));
-    } else {
-      cleanupExpiredRooms(c.env.DB).catch((e) => console.error('被动清理过期房间失败', e));
-      autoSettleInactiveRooms(c.env.DB, c.env.ROOM_DO).catch((e) => console.error('被动自动结算失败', e));
-    }
-
     const page = Math.max(1, parseInt(c.req.query('page') || '1', 10) || 1);
     const limit = Math.min(50, Math.max(1, parseInt(c.req.query('limit') || '20', 10) || 20));
     const offset = (page - 1) * limit;
@@ -291,10 +279,13 @@ userRoutes.get('/api/user/history', async (c) => {
     const configs = await getSystemConfigs(c.env.DB);
     const { singleExpireMinutes } = parseTimeoutMinutes(configs);
 
+    if (page === 1) await maintainRooms(c.env, user.id);
     const rangeSql = cutoffUtc ? 'AND r.created_at >= ?' : '';
     const rangeBind = cutoffUtc ? [cutoffUtc] : [];
 
-    const [history, friends, summaryRes, remarksRes] = await c.env.DB.batch<any>([
+    // 旧客户端仍获取完整统计，新版翻页只请求记录。
+    const historyOnly = page > 1 && c.req.query('history_only') === '1';
+    const statements = [
       c.env.DB
         .prepare(
           `SELECT r.id as room_id, r.room_code, r.owner_id, u.nickname as owner_nickname,
@@ -302,7 +293,7 @@ userRoutes.get('/api/user/history', async (c) => {
                   ROUND(r.accumulated_tea_money, 2) as accumulated_tea_money,
                   r.created_at,
                   r.status as room_status,
-                  EXISTS (SELECT 1 FROM transactions t WHERE t.room_id = r.id AND t.is_undone = 0) AS has_valid_tx,
+                  ${roomHasValidTx} AS has_valid_tx,
                   CAST((strftime('%s', 'now') - strftime('%s', r.created_at)) / 60 AS INTEGER) as age_minutes,
                   (SELECT COUNT(1) FROM room_users ru_cnt WHERE ru_cnt.room_id = r.id) as player_count,
                   (SELECT group_concat(u2.nickname, '、')
@@ -318,19 +309,20 @@ userRoutes.get('/api/user/history', async (c) => {
                (r.status = 0)
                OR
                (r.status = 1
-                AND EXISTS (SELECT 1 FROM transactions t WHERE t.room_id = r.id AND t.is_undone = 0)
-                AND (SELECT COUNT(1) FROM room_users ru3 WHERE ru3.room_id = r.id) > 1)
+                AND ${roomHasValidTx}
+                AND EXISTS (SELECT 1 FROM room_users ru3 WHERE ru3.room_id = r.id LIMIT 1 OFFSET 1))
              )
-           ORDER BY r.created_at DESC
+           ORDER BY r.created_at DESC, r.id DESC
            LIMIT ? OFFSET ?`
         )
-        .bind(user.id, ...rangeBind, limit, offset),
-
+        .bind(user.id, ...rangeBind, limit, offset)
+    ];
+    if (!historyOnly) statements.push(
       // 共同对局战友榜：仅统计已结束且产生有效记分的多人房间，排除系统账号与房内临时虚拟牌友
       c.env.DB
         .prepare(
           `SELECT fu.user_id as friend_id, u.nickname, u.avatar_url,
-                  COUNT(DISTINCT ru.room_id) as play_count,
+                  COUNT(*) as play_count,
                   ROUND(SUM(fu.score), 2) as net_score
            FROM room_users ru
            JOIN rooms r ON ru.room_id = r.id
@@ -342,8 +334,7 @@ userRoutes.get('/api/user/history', async (c) => {
              AND COALESCE(u.is_guest, 0) = 0
              AND r.status = 1
              ${rangeSql}
-             AND EXISTS (SELECT 1 FROM transactions t WHERE t.room_id = r.id AND t.is_undone = 0)
-             AND (SELECT COUNT(1) FROM room_users ru3 WHERE ru3.room_id = r.id) > 1
+             AND ${roomHasValidTx}
            GROUP BY fu.user_id, u.nickname, u.avatar_url
            ORDER BY play_count DESC`
         )
@@ -360,16 +351,16 @@ userRoutes.get('/api/user/history', async (c) => {
            WHERE ru.user_id = ?
              AND r.status = 1
              ${rangeSql}
-             AND EXISTS (SELECT 1 FROM transactions t WHERE t.room_id = r.id AND t.is_undone = 0)
-             AND (SELECT COUNT(1) FROM room_users ru3 WHERE ru3.room_id = r.id) > 1`
+             AND ${roomHasValidTx}
+             AND EXISTS (SELECT 1 FROM room_users ru3 WHERE ru3.room_id = r.id LIMIT 1 OFFSET 1)`
         )
         .bind(user.id, ...rangeBind),
 
       c.env.DB
         .prepare('SELECT target_user_id, remark FROM user_remarks WHERE owner_user_id = ?')
         .bind(user.id)
-    ]);
-    const summary = summaryRes.results[0];
+    );
+    const [history, friends, summaryRes, remarksRes] = await c.env.DB.batch<any>(statements);
 
     const historyWithExpire = (history.results || []).map((r: any) => {
       let expireMinutes: number | null = null;
@@ -393,6 +384,8 @@ userRoutes.get('/api/user/history', async (c) => {
       };
     });
 
+    if (historyOnly) return jsonOk({ range, history: historyWithExpire });
+    const summary = summaryRes.results[0];
     const formattedFriends = (friends.results || []).map((f: any) => ({
       ...f,
       net_score: roundScore(f.net_score)
@@ -445,7 +438,7 @@ userRoutes.get('/api/user/friend-detail', async (c) => {
       JOIN rooms r ON ru_me.room_id = r.id
       WHERE ru_me.user_id = ? AND ru_fr.user_id = ? AND r.status = 1
         ${rangeSql}
-        AND EXISTS (SELECT 1 FROM transactions t WHERE t.room_id = r.id AND t.is_undone = 0)`;
+        AND ${roomHasValidTx}`;
     // 两个不同的成员都在该房间，已满足有效对局的人数条件。
     const [coRoomsRes, totalsRes, directRes] = await c.env.DB.batch([
       c.env.DB

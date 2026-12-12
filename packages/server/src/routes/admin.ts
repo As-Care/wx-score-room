@@ -1,3 +1,4 @@
+import { rankPlayers } from '../../../miniprogram/shared/score.js';
 import { Hono } from 'hono';
 import { ensureSchema } from '../db/schema';
 import { auditRoomLedger } from '../services/ledgerAudit';
@@ -7,6 +8,7 @@ import {
   deleteRoomCascade,
   fetchRoomFullState,
   getSystemConfigs,
+  roomHasValidTx,
   invalidateSystemConfigsCache,
   singleEmptyRoom
 } from '../services/room';
@@ -45,54 +47,35 @@ adminRoutes.get('/api/admin/dashboard', async (c) => {
     await authenticateAdmin(c.req.raw, c.env);
     await ensureSchema(c.env.DB);
 
-    const [
-      totalUsersRes,
-      activeRoomsRes,
-      totalRoomsRes,
-      totalTxsRes,
-      todayUsersRes,
-      todayRoomsRes,
-      totalTeaRes,
-      roomTrend,
-      txTrend
-    ] = await c.env.DB.batch<any>([
-      c.env.DB.prepare('SELECT COUNT(1) as total FROM users WHERE id > 0 AND COALESCE(is_guest, 0) = 0'),
-      c.env.DB.prepare('SELECT COUNT(1) as total FROM rooms WHERE status = 0'),
-      c.env.DB.prepare('SELECT COUNT(1) as total FROM rooms'),
-      c.env.DB.prepare('SELECT COUNT(1) as total FROM transactions WHERE is_undone = 0'),
-      c.env.DB.prepare("SELECT COUNT(1) as total FROM users WHERE id > 0 AND COALESCE(is_guest, 0) = 0 AND date(created_at, '+8 hours') = date('now', '+8 hours')"),
-      c.env.DB.prepare("SELECT COUNT(1) as total FROM rooms WHERE date(created_at, '+8 hours') = date('now', '+8 hours')"),
-      c.env.DB.prepare('SELECT ROUND(COALESCE(SUM(accumulated_tea_money), 0), 2) as total FROM rooms'),
-      c.env.DB.prepare(
-        `SELECT date(created_at, '+8 hours') as day, COUNT(1) as count
-         FROM rooms
-         WHERE date(created_at, '+8 hours') >= date('now', '+8 hours', '-6 days')
-         GROUP BY day
-         ORDER BY day ASC`
-      ),
-      c.env.DB.prepare(
-        `SELECT date(created_at, '+8 hours') as day, COUNT(1) as count
-         FROM transactions
-         WHERE is_undone = 0
-           AND date(created_at, '+8 hours') >= date('now', '+8 hours', '-6 days')
-         GROUP BY day
-         ORDER BY day ASC`
-      )
+    // 先把东八区日界线换成 UTC，范围查询直接走 created_at 索引。
+    const nowSh = Date.now() + 8 * 3600 * 1000;
+    const dayStart = (offset: number) => {
+      const date = new Date(nowSh + offset * 86400000);
+      date.setUTCHours(-8, 0, 0, 0);
+      return date.toISOString().slice(0, 19).replace('T', ' ');
+    };
+    const today = dayStart(0);
+    const tomorrow = dayStart(1);
+    const weekStart = dayStart(-6);
+    const [users, rooms, roomTrend, txTrend] = await c.env.DB.batch<any>([
+      c.env.DB.prepare(`SELECT COUNT(*) AS total,
+        (SELECT COUNT(*) FROM users WHERE id > 0 AND COALESCE(is_guest, 0) = 0
+          AND created_at >= ? AND created_at < ?) AS today
+        FROM users WHERE id > 0 AND COALESCE(is_guest, 0) = 0`).bind(today, tomorrow),
+      c.env.DB.prepare(`SELECT COUNT(*) AS total, COUNT(CASE WHEN status = 0 THEN 1 END) AS active,
+        ROUND(COALESCE(SUM(accumulated_tea_money), 0), 2) AS tea,
+        SUM(COALESCE(valid_bill_count, (SELECT COUNT(*) FROM transactions
+          WHERE room_id = rooms.id AND is_undone = 0))) AS valid_transactions FROM rooms`),
+      c.env.DB.prepare(`SELECT date(created_at, '+8 hours') AS day, COUNT(*) AS count FROM rooms
+        WHERE created_at >= ? AND created_at < ? GROUP BY day`).bind(weekStart, tomorrow),
+      c.env.DB.prepare(`SELECT date(created_at, '+8 hours') AS day, COUNT(*) AS count FROM transactions
+        WHERE is_undone = 0 AND created_at >= ? AND created_at < ? GROUP BY day`).bind(weekStart, tomorrow)
     ]);
-
-    const totalUsers = totalUsersRes.results[0] as { total: number } | undefined;
-    const activeRooms = activeRoomsRes.results[0] as { total: number } | undefined;
-    const totalRooms = totalRoomsRes.results[0] as { total: number } | undefined;
-    const totalTxs = totalTxsRes.results[0] as { total: number } | undefined;
-    const todayUsers = todayUsersRes.results[0] as { total: number } | undefined;
-    const todayRooms = todayRoomsRes.results[0] as { total: number } | undefined;
-    const totalTea = totalTeaRes.results[0] as { total: number } | undefined;
 
     // 构造连续 7 天日期序列（按东八区）
     const roomMap = new Map((roomTrend.results || []).map((r: { day: string; count: number }) => [r.day, r.count]));
     const txMap = new Map((txTrend.results || []).map((r: { day: string; count: number }) => [r.day, r.count]));
     const recentTrend: Array<{ day: string; label: string; rooms: number; transactions: number }> = [];
-    const nowSh = Date.now() + 8 * 3600 * 1000;
     for (let i = 6; i >= 0; i--) {
       const d = new Date(nowSh - i * 24 * 3600 * 1000);
       const y = d.getUTCFullYear();
@@ -108,13 +91,13 @@ adminRoutes.get('/api/admin/dashboard', async (c) => {
     }
 
     return jsonOk({
-      total_users: totalUsers?.total || 0,
-      active_rooms: activeRooms?.total || 0,
-      total_rooms: totalRooms?.total || 0,
-      total_transactions: totalTxs?.total || 0,
-      today_users: todayUsers?.total || 0,
-      today_rooms: todayRooms?.total || 0,
-      total_tea_money: roundScore(totalTea?.total),
+      total_users: users.results[0].total || 0,
+      active_rooms: rooms.results[0].active || 0,
+      total_rooms: rooms.results[0].total || 0,
+      total_transactions: rooms.results[0].valid_transactions || 0,
+      today_users: users.results[0].today || 0,
+      today_rooms: recentTrend[6].rooms || 0,
+      total_tea_money: roundScore(rooms.results[0].tea),
       recent_trend: recentTrend
     });
   } catch (err) {
@@ -351,7 +334,7 @@ adminRoutes.get('/api/admin/rooms', async (c) => {
                   r.version, r.status, r.created_at,
                   u.nickname as owner_nickname,
                   (SELECT COUNT(1) FROM room_users ru WHERE ru.room_id = r.id) as player_count,
-                  EXISTS (SELECT 1 FROM transactions t WHERE t.room_id = r.id AND t.is_undone = 0) as has_valid_tx,
+                  ${roomHasValidTx} as has_valid_tx,
                   (SELECT u2.nickname FROM room_users ru2 JOIN users u2 ON ru2.user_id = u2.id WHERE ru2.room_id = r.id AND ru2.score > 0 ORDER BY ru2.score DESC, ru2.user_id ASC LIMIT 1) as max_winner_name,
                   (SELECT ROUND(ru2.score, 2) FROM room_users ru2 WHERE ru2.room_id = r.id AND ru2.score > 0 ORDER BY ru2.score DESC LIMIT 1) as max_winner_score,
                   (SELECT u3.nickname FROM room_users ru3 JOIN users u3 ON ru3.user_id = u3.id WHERE ru3.room_id = r.id AND ru3.score < 0 ORDER BY ru3.score ASC, ru3.user_id ASC LIMIT 1) as max_loser_name,
@@ -435,7 +418,7 @@ adminRoutes.get('/api/admin/room/detail', async (c) => {
       .bind(fullState.room.owner_id)
       .first<{ nickname: string }>();
 
-    const sortedPlayers = [...fullState.players].sort((a, b) => b.score - a.score || a.user_id - b.user_id);
+    const sortedPlayers = rankPlayers(fullState.players);
 
     return jsonOk({
       room: {
@@ -551,28 +534,26 @@ adminRoutes.get('/api/admin/users', async (c) => {
       }
     }
 
-    const validSettledFilter = `
-      r.status = 1
-      AND EXISTS (SELECT 1 FROM transactions t WHERE t.room_id = r.id AND t.is_undone = 0)
-      AND (SELECT COUNT(1) FROM room_users ru3 WHERE ru3.room_id = r.id) > 1
-    `;
-
+    // 默认排序先分页；仅按战绩排序时才为全部匹配用户汇总。每个成员关系只计算一次。
+    const paginateFirst = orderBySql === 'u.id DESC';
+    const userFilter = 'id > 0 AND COALESCE(is_guest, 0) = 0 AND nickname LIKE ?';
     const [countBatch, listRes] = await c.env.DB.batch<any>([
-      c.env.DB
-        .prepare('SELECT COUNT(1) as total FROM users WHERE id > 0 AND COALESCE(is_guest, 0) = 0 AND nickname LIKE ?')
-        .bind(nicknamePattern),
-      c.env.DB
-        .prepare(
-          `SELECT u.id, u.nickname, u.avatar_url, u.openid, u.created_at, u.status,
-                  (SELECT COUNT(1) FROM room_users ru JOIN rooms r ON ru.room_id = r.id WHERE ru.user_id = u.id AND ${validSettledFilter}) as total_games,
-                  (SELECT COUNT(1) FROM room_users ru JOIN rooms r ON ru.room_id = r.id WHERE ru.user_id = u.id AND ru.score > 0 AND ${validSettledFilter}) as won_games,
-                  (SELECT COUNT(1) FROM room_users ru JOIN rooms r ON ru.room_id = r.id WHERE ru.user_id = u.id AND ru.score < 0 AND ${validSettledFilter}) as lost_games,
-                  (SELECT ROUND(COALESCE(SUM(ru.score), 0), 2) FROM room_users ru JOIN rooms r ON ru.room_id = r.id WHERE ru.user_id = u.id AND ${validSettledFilter}) as total_score
-           FROM users u
-           WHERE u.id > 0 AND COALESCE(u.is_guest, 0) = 0 AND u.nickname LIKE ?
-           ORDER BY ${orderBySql}
-           LIMIT ? OFFSET ?`
-        )
+      c.env.DB.prepare(`SELECT COUNT(*) AS total FROM users WHERE ${userFilter}`).bind(nicknamePattern),
+      c.env.DB.prepare(`WITH candidates AS (
+        SELECT id, nickname, avatar_url, openid, created_at, status FROM users WHERE ${userFilter}
+        ${paginateFirst ? 'ORDER BY id DESC LIMIT ? OFFSET ?' : ''}
+      ), totals AS (
+        SELECT c.*, COUNT(r.id) AS total_games,
+          COUNT(CASE WHEN ru.score > 0 THEN r.id END) AS won_games,
+          COUNT(CASE WHEN ru.score < 0 THEN r.id END) AS lost_games,
+          ROUND(SUM(CASE WHEN r.id IS NOT NULL THEN COALESCE(ru.score, 0) ELSE 0 END), 2) AS total_score
+        FROM candidates c
+        LEFT JOIN room_users ru ON ru.user_id = c.id
+        LEFT JOIN rooms r ON r.id = ru.room_id AND r.status = 1
+          AND ${roomHasValidTx}
+          AND EXISTS (SELECT 1 FROM room_users m WHERE m.room_id = r.id LIMIT 1 OFFSET 1)
+        GROUP BY c.id
+      ) SELECT * FROM totals u ORDER BY ${orderBySql} ${paginateFirst ? '' : 'LIMIT ? OFFSET ?'}`)
         .bind(nicknamePattern, pageSize, offset)
     ]);
     const countRes = countBatch.results[0] as { total: number } | undefined;

@@ -28,6 +28,9 @@ CREATE TABLE IF NOT EXISTS rooms (
     accumulated_tea_money REAL DEFAULT 0, -- 当前已收取的茶水钱总数
     version INTEGER DEFAULT 1,         -- 房间版本号 (每次状态变动自增 1)
     status INTEGER DEFAULT 0,          -- 房间状态 (0: 进行中, 1: 已结算/结束)
+    -- NULL 表示旧房，继续按流水统计。新房从零开始随记分、撤销原子更新。
+    bill_count INTEGER,
+    valid_bill_count INTEGER,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (owner_id) REFERENCES users(id)
 );
@@ -37,6 +40,10 @@ CREATE TABLE IF NOT EXISTS room_users (
     room_id INTEGER NOT NULL,
     user_id INTEGER NOT NULL,
     score REAL DEFAULT 0,              -- 玩家在该房间内的当前积分
+    -- 参与的有效笔数及收支（0.01 分为单位）
+    bill_count INTEGER,
+    income_cents INTEGER,
+    expense_cents INTEGER,
     joined_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     has_viewed_settle INTEGER DEFAULT 0, -- 是否已查看结算单 (0: 否, 1: 是)
     PRIMARY KEY (room_id, user_id),
@@ -88,3 +95,8 @@ CREATE INDEX IF NOT EXISTS idx_room_users_user_score ON room_users(user_id, scor
 CREATE INDEX IF NOT EXISTS idx_transactions_from ON transactions(from_user_id);
 CREATE INDEX IF NOT EXISTS idx_transactions_to ON transactions(to_user_id);
 CREATE INDEX IF NOT EXISTS idx_transactions_actor ON transactions(request_actor_id) WHERE request_actor_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_tx_valid_room_time ON transactions(room_id, created_at DESC, id DESC) WHERE is_undone = 0;
+CREATE INDEX IF NOT EXISTS idx_tx_valid_time ON transactions(created_at) WHERE is_undone = 0;
+CREATE INDEX IF NOT EXISTS idx_rooms_created ON rooms(created_at);
+CREATE INDEX IF NOT EXISTS idx_real_users_created ON users(created_at) WHERE id > 0 AND COALESCE(is_guest, 0) = 0;
+CREATE INDEX IF NOT EXISTS idx_rooms_active_id ON rooms(id) WHERE status = 0;

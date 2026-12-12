@@ -1,17 +1,17 @@
 import { Hono } from 'hono';
 import { ensureSchema } from '../db/schema';
 import { recordScore, undoScore } from '../services/ledger';
-import { fetchBillPage, parseBillCursor } from '../services/billPage';
+import { fetchBillPage, fetchTrendPage, parseBillCursor } from '../services/billPage';
 import {
-  autoSettleInactiveRooms,
+  maintainRooms,
   broadcastRoomUpdate,
-  cleanupExpiredRooms,
   deleteRoomCascade,
   singleEmptyRoom,
   expiredSingleRoom,
   fetchRoomState,
   getPublicAssetBase,
   getSystemConfigs,
+  roomHasValidTx,
   getWechatAccessToken,
   parseTimeoutMinutes
 } from '../services/room';
@@ -125,13 +125,8 @@ roomRoutes.post('/api/room/create', async (c) => {
       return jsonErr(403, '系统处于维护中，暂停创建房间！');
     }
 
-    if (c.executionCtx?.waitUntil) {
-      c.executionCtx.waitUntil(cleanupExpiredRooms(c.env.DB).catch((e) => console.error('被动清理过期房间失败', e)));
-      c.executionCtx.waitUntil(autoSettleInactiveRooms(c.env.DB, c.env.ROOM_DO));
-    } else {
-      cleanupExpiredRooms(c.env.DB).catch((e) => console.error('被动清理过期房间失败', e));
-      autoSettleInactiveRooms(c.env.DB, c.env.ROOM_DO).catch((e) => console.error('被动自动结算失败', e));
-    }
+    // 先移除超时房，避免返回刚被删除的旧房或误占建房名额。
+    await maintainRooms(c.env, user.id);
 
     // 同步用户昵称头像（保留已有头像不被空值覆盖）
     const nickname = typeof body.nickname === 'string' ? body.nickname.trim() : '';
@@ -168,7 +163,7 @@ roomRoutes.post('/api/room/create', async (c) => {
       const existingRoom = await c.env.DB
         .prepare(
           `SELECT r.id, r.room_code, r.created_at,
-                  EXISTS (SELECT 1 FROM transactions WHERE room_id = r.id AND is_undone = 0) AS has_valid_tx,
+                  ${roomHasValidTx} AS has_valid_tx,
                   (SELECT COUNT(1) FROM room_users ru_cnt WHERE ru_cnt.room_id = r.id) as player_count,
                   CAST((strftime('%s', 'now') - strftime('%s', r.created_at)) / 60 AS INTEGER) as age_minutes
            FROM rooms r
@@ -241,9 +236,9 @@ roomRoutes.post('/api/room/create', async (c) => {
 
     // 同一事务内紧接建房写入房主，任一步失败都不占用活跃房间名额。
     const [created] = await c.env.DB.batch<RoomRow>([
-      c.env.DB.prepare('INSERT INTO rooms (room_code, owner_id, version, status) VALUES (?, ?, 1, 0) RETURNING *')
+      c.env.DB.prepare('INSERT INTO rooms (room_code, owner_id, version, status, bill_count, valid_bill_count) VALUES (?, ?, 1, 0, 0, 0) RETURNING *')
         .bind(roomCode, user.id),
-      c.env.DB.prepare('INSERT INTO room_users (room_id, user_id, score) VALUES (last_insert_rowid(), ?, 0)')
+      c.env.DB.prepare('INSERT INTO room_users (room_id, user_id, score, bill_count, income_cents, expense_cents) VALUES (last_insert_rowid(), ?, 0, 0, 0, 0)')
         .bind(user.id)
     ]);
 
@@ -312,8 +307,8 @@ roomRoutes.post('/api/room/join', async (c) => {
     if (!member) {
       const [joined] = await c.env.DB.batch([
         c.env.DB
-          .prepare(`INSERT OR IGNORE INTO room_users (room_id, user_id, score)
-                    SELECT id, ?, 0 FROM rooms WHERE id = ? AND status = 0`)
+          .prepare(`INSERT OR IGNORE INTO room_users (room_id, user_id, score, bill_count, income_cents, expense_cents)
+                    SELECT id, ?, 0, 0, 0, 0 FROM rooms WHERE id = ? AND status = 0`)
           .bind(user.id, room.id),
         c.env.DB.prepare('UPDATE rooms SET version = version + 1 WHERE id = ? AND status = 0').bind(room.id)
       ]);
@@ -636,6 +631,25 @@ roomRoutes.get('/api/room/transactions', async (c) => {
   }
 });
 
+roomRoutes.get('/api/room/trend', async (c) => {
+  try {
+    await ensureSchema(c.env.DB);
+    const user = await authenticateUser(c.req.raw, c.env);
+    const roomId = parsePositiveInt(c.req.query('room_id'));
+    if (!roomId) return jsonErr(400, '缺失房间ID');
+    const rawCursor = c.req.query('cursor');
+    const cursor = rawCursor === undefined ? null : parseBillCursor(rawCursor);
+    if (rawCursor !== undefined && !cursor) return jsonErr(400, '无效的走势游标');
+    const page = await fetchTrendPage(c.env.DB, roomId, user.id, cursor);
+    if (page.error === 404) return jsonErr(404, '房间不存在');
+    if (page.error === 403) return jsonErr(403, '您不是该房间成员，无法查看走势');
+    if (page.error === 409) return jsonErr(409, '结算后可查看走势');
+    return jsonOk(page);
+  } catch (err) {
+    return handleRouteError(err, '加载走势失败');
+  }
+});
+
 // 8. 房主结算对局
 roomRoutes.post('/api/room/settle', async (c) => {
   try {
@@ -666,7 +680,7 @@ roomRoutes.post('/api/room/settle', async (c) => {
     const [playersCount, validTxCount] = await Promise.all([
       c.env.DB.prepare('SELECT COUNT(1) as count FROM room_users WHERE room_id = ?').bind(roomId).first<{ count: number }>(),
       c.env.DB
-        .prepare('SELECT COUNT(1) as count FROM transactions WHERE room_id = ? AND is_undone = 0')
+        .prepare('SELECT EXISTS(SELECT 1 FROM transactions WHERE room_id = ? AND is_undone = 0) AS count')
         .bind(roomId)
         .first<{ count: number }>()
     ]);
@@ -810,7 +824,7 @@ roomRoutes.post('/api/room/guest/add', async (c) => {
     const guestUserId = insertUser.meta.last_row_id;
 
     await c.env.DB.batch([
-      c.env.DB.prepare('INSERT INTO room_users (room_id, user_id, score) VALUES (?, ?, 0)').bind(roomId, guestUserId),
+      c.env.DB.prepare('INSERT INTO room_users (room_id, user_id, score, bill_count, income_cents, expense_cents) VALUES (?, ?, 0, 0, 0, 0)').bind(roomId, guestUserId),
       c.env.DB.prepare('UPDATE rooms SET version = version + 1 WHERE id = ?').bind(roomId)
     ]);
 
@@ -926,7 +940,7 @@ roomRoutes.post('/api/room/leave', async (c) => {
         .first<{ score: number }>(),
       c.env.DB
         .prepare(
-          'SELECT COUNT(1) as count FROM transactions WHERE room_id = ? AND is_undone = 0 AND (from_user_id = ? OR to_user_id = ?)'
+          'SELECT EXISTS(SELECT 1 FROM transactions WHERE room_id = ? AND is_undone = 0 AND (from_user_id = ? OR to_user_id = ?)) AS count'
         )
         .bind(roomId, user.id, user.id)
         .first<{ count: number }>()
@@ -985,7 +999,7 @@ roomRoutes.post('/api/room/kick', async (c) => {
         .first<{ user_id: number; score: number; is_guest: number }>(),
       c.env.DB
         .prepare(
-          'SELECT COUNT(1) as count FROM transactions WHERE room_id = ? AND is_undone = 0 AND (from_user_id = ? OR to_user_id = ?)'
+          'SELECT EXISTS(SELECT 1 FROM transactions WHERE room_id = ? AND is_undone = 0 AND (from_user_id = ? OR to_user_id = ?)) AS count'
         )
         .bind(roomId, targetUserId, targetUserId)
         .first<{ count: number }>()

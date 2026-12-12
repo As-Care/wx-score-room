@@ -1,3 +1,5 @@
+import { toCents } from '../../../miniprogram/shared/score.js';
+
 // 同一批次先算分并更新玩家，再写流水。两步看到的房间状态、茶水余额和请求编号相同。
 // 与小程序预览一致：分值按 0.01 分、比例按 0.01% 计算，扣除额四舍五入后再换回分值。
 const scoreEntry = `
@@ -42,7 +44,10 @@ const undoEntry = `
 function updatePlayerScores(direction: 1 | -1): string {
   return `UPDATE room_users
           SET score = ROUND(COALESCE(score, 0) + ${direction} * CASE WHEN user_id = entry.payer THEN -entry.amount
-                                            ELSE ROUND(entry.amount - entry.tea_deducted, 2) END, 2)
+                                            ELSE ROUND(entry.amount - entry.tea_deducted, 2) END, 2),
+              bill_count = bill_count + ${direction},
+              expense_cents = expense_cents + ${direction} * CASE WHEN user_id = entry.payer THEN ROUND(entry.amount * 100) ELSE 0 END,
+              income_cents = income_cents + ${direction} * CASE WHEN user_id = entry.recipient THEN ROUND((entry.amount - entry.tea_deducted) * 100) ELSE 0 END
           FROM entry WHERE room_users.room_id = entry.room_id
             AND (user_id = entry.payer OR (entry.recipient <> 0 AND user_id = entry.recipient))`;
 }
@@ -54,7 +59,7 @@ export async function recordScore(
   // 纯茶水的实际扣款可能小于申请金额，重试必须比对原始记分内容。
   const payload = requestId === null ? null : JSON.stringify([payer, recipient, amount, recipient !== 0 && deductTea]);
   const prepare = (sql: string, ...extra: (string | null)[]) => db.prepare(`${scoreEntry} ${sql}`)
-    .bind(roomId, actor, payer, recipient, Math.round(amount * 100), Number(deductTea), requestId, ...extra);
+    .bind(roomId, actor, payer, recipient, toCents(amount), Number(deductTea), requestId, ...extra);
   const statements = [];
   if (recipient === 0) {
     statements.push(prepare(
@@ -69,6 +74,7 @@ export async function recordScore(
                     request_id, CASE WHEN request_id IS NOT NULL THEN actor END, ? FROM entry`, payload),
     // 紧跟 INSERT：只有本批次新增了一行，才能用这行已落账的茶水更新房间一次。
     db.prepare(`UPDATE rooms SET accumulated_tea_money = ROUND(COALESCE(accumulated_tea_money, 0) + t.tea_deducted, 2),
+                               bill_count = bill_count + 1, valid_bill_count = valid_bill_count + 1,
                                version = version + 1 FROM transactions t
                 WHERE changes() = 1 AND t.id = last_insert_rowid() AND rooms.id = t.room_id`)
   );
@@ -88,7 +94,7 @@ export async function undoScore(db: D1Database, roomId: number, transactionId: n
   const [, , marked] = await db.batch([
     prepare(updatePlayerScores(-1)),
     prepare(`UPDATE rooms SET accumulated_tea_money = MAX(0, ROUND(COALESCE(accumulated_tea_money, 0) - entry.tea_deducted, 2)),
-                              version = version + 1 FROM entry WHERE rooms.id = entry.room_id`),
+                              valid_bill_count = valid_bill_count - 1, version = version + 1 FROM entry WHERE rooms.id = entry.room_id`),
     prepare('UPDATE transactions SET is_undone = 1 WHERE id IN (SELECT id FROM entry) AND is_undone = 0')
   ]);
   return marked.meta.changes === 1;

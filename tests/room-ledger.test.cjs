@@ -171,6 +171,11 @@ test('建房和房主入房一起提交，成员写入失败时不会残留空�
   assert.deepEqual(await owned(), [[data.id]]);
   assert.deepEqual(await db.prepare('SELECT user_id, score FROM room_users WHERE room_id = ?').bind(data.id).raw(), [[3, 0]]);
   assert.equal((await request('create', {}, 3)).data.room_id, data.id);
+  await db.prepare("UPDATE rooms SET created_at = datetime('now', '-2 days') WHERE id = ?").bind(data.id).run();
+  const replacement = (await request('create', {}, 3)).data;
+  assert.equal(replacement.owner_id, 3);
+  assert.notEqual(replacement.id, data.id);
+  assert.deepEqual(await owned(), [[replacement.id]]);
 });
 
 test('百分比扣茶水按 0.01 分四舍五入，保留两位比例精度并受剩余额度限制', async () => {
@@ -386,15 +391,11 @@ test('不活跃多人空房清理，有旧流水自动结算，刚记分的房�
   }
   await db.prepare("UPDATE transactions SET created_at = datetime('now', '-2 days') WHERE room_id = 62").run();
   const res = await mf.dispatchFetch('http://local.test/api/user/history', { headers: { authorization: 'Bearer ' + tokens[1] } });
-  assert.equal((await res.json()).code, 0);
+  const { code, data } = await res.json();
+  assert.equal(code, 0);
+  assert.ok(!data.history.some(row => row.room_id === 61));
   const read = () => db.prepare('SELECT id, status FROM rooms WHERE id BETWEEN 61 AND 63 ORDER BY id').raw();
-  const deadline = Date.now() + 3000;
-  let rows = await read();
-  while ((rows.length === 3 || rows[0][1] === 0) && Date.now() < deadline) {
-    await new Promise(resolve => setTimeout(resolve, 20));
-    rows = await read();
-  }
-  assert.deepEqual(rows, [[62, 1], [63, 0]]);
+  assert.deepEqual(await read(), [[62, 1], [63, 0]]);
   assert.equal(await db.prepare('SELECT COUNT(*) AS n FROM transactions WHERE room_id IN (62, 63)').first('n'), 2);
 });
 
@@ -537,4 +538,153 @@ test('好友备注支持设置、修改、清空且按本人隔离，随 /me、/
   assert.equal((await userGet('remarks', 1)).data.remarks['2'], '强哥');
   assert.equal((await userPost('remark', { target_user_id: 2, remark: '   ' }, 1)).data.remark, '');
   assert.deepEqual((await userGet('remarks', 1)).data.remarks, {});
+});
+
+test('新房累计值与有效流水一致，重发、代理、茶水和最后一笔撤销不会重复统计', async () => {
+  const { data: created } = await request('create', { force_new: true }, 3);
+  const room_id = created.id;
+  await request('join', { room_code: created.room_code }, 2);
+  const guest = (await request('guest/add', { room_id, nickname: '代记' }, 3)).data.user_id;
+  const poll = async () => (await billRequest('poll', room_id, { bill_paged: 1 }, 3)).data;
+  assert.deepEqual((await poll()).bill_stats, { total_count: 0, valid_count: 0, last_valid_at: null, player_totals: [] });
+  await request('set-tea', { room_id, tea_mode: 1, tea_money_per_tx: 5, total_tea_money: 10 }, 3);
+  const payload = { room_id, from_user_id: guest, to_user_id: 2, amount: 82.1, deduct_tea: true, request_id: randomUUID() };
+  await Promise.all([request('score', payload, 3), request('score', payload, 3)]);
+  await request('score', { room_id, to_user_id: 0, amount: 1.23 }, 2);
+  const snapshot = await poll();
+  assert.equal(snapshot.bill_stats.total_count, 2);
+  assert.equal(snapshot.bill_stats.valid_count, 2);
+  assert.deepEqual(snapshot.bill_stats.player_totals.find(p => p.user_id === 2),
+    { user_id: 2, count: 2, income: 77.99, expense: 1.23, net: 76.76 });
+  assert.equal(snapshot.bill_stats.player_totals.find(p => p.user_id === guest).net, -82.1);
+  assert.equal(snapshot.players.find(p => p.user_id === 3).has_tx, 0);
+  for (const tx of snapshot.transactions) {
+    const undo = () => request('undo', { room_id, transaction_id: tx.id }, 2);
+    assert.equal((await Promise.all([undo(), undo()])).filter(r => !r.code).length, 1);
+  }
+  const final = await poll();
+  assert.deepEqual(final.bill_stats, { total_count: 2, valid_count: 0, last_valid_at: null, player_totals: [] });
+  assert.ok(final.players.every(p => !p.has_tx && !p.score));
+});
+
+test('走势仅限已结算房间成员，过滤撤销，按时间与 ID 跨大页返回精确分值', async () => {
+  await room(401, [1, 2]);
+  assert.equal((await billRequest('trend', 401)).code, 409);
+  await db.batch([
+    db.prepare(`WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<1003)
+      INSERT INTO transactions(room_id, from_user_id, to_user_id, amount, tea_deducted, is_undone, created_at)
+      SELECT 401, 1, 2, i, 0.15, i = 500, '2026-01-01 00:00:00' FROM seq`),
+    db.prepare('UPDATE rooms SET status=1, version=4 WHERE id=401')
+  ]);
+  assert.equal((await billRequest('trend', 401, {}, 3)).code, 403);
+  assert.equal((await billRequest('trend', 401, { cursor: 'bad' })).code, 400);
+  const first = (await billRequest('trend', 401)).data;
+  assert.equal(first.version, 4);
+  assert.equal(first.steps.length, 1000);
+  const more = (await billRequest('trend', 401, { cursor: first.next_cursor })).data;
+  assert.equal(more.next_cursor, null);
+  assert.deepEqual([...first.steps, ...more.steps], Array.from({ length: 1003 }, (_, i) => 1003 - i)
+    .filter(i => i !== 500).map(i => [1, 2, i * 100, i * 100 - 15]));
+});
+
+test('战绩翻页可以只取记录，首页只清理当前用户的超时房，定时任务跨批次清理其余房间', async () => {
+  for (let i = 500; i < 510; i++) await room(i, [1], true);
+  await room(511, [1, 2], true);
+  await room(512, [1, 3], true);
+  const history = async query => (await (await mf.dispatchFetch('http://local.test/api/user/history?' + query, {
+    headers: { authorization: 'Bearer ' + tokens[3] }
+  })).json()).data;
+  const brief = await history('page=2&limit=1&history_only=1');
+  assert.equal(brief.history.length, 1);
+  assert.equal(brief.summary, undefined);
+  assert.ok((await history('page=2&limit=1')).summary);
+  const read = () => db.prepare('SELECT id FROM rooms WHERE id BETWEEN 500 AND 512 ORDER BY id').raw();
+  assert.equal((await read()).length, 12);
+  const firstPage = await history('page=1');
+  assert.ok(!firstPage.history.some(r => r.room_id === 512));
+  assert.deepEqual(await read(), [...Array.from({length:10}, (_, i) => [500 + i]), [511]]);
+  const worker = await mf.getWorker();
+  await worker.scheduled({ cron: '*/30 * * * *' });
+  assert.deepEqual(await read(), []);
+});
+
+test('存量库自动补列与索引，历史流水不需要回填即可显示正确统计', async () => {
+  const legacy = new Miniflare(workerOptions);
+  try {
+    const d = await legacy.getD1Database('DB');
+    const schema = readFileSync(resolve(server, 'schema.sql'), 'utf8')
+      .replace(/^ +(?:valid_bill_count|bill_count|income_cents|expense_cents) INTEGER,.*$/gm, '')
+      .replace(/^CREATE INDEX IF NOT EXISTS (?:idx_tx_valid_|idx_rooms_active_id|idx_rooms_created|idx_real_users_created).*$/gm, '');
+    await d.batch(schema.split(';').filter(s => s.trim()).map(s => d.prepare(s)));
+    await d.batch([
+      d.prepare("INSERT INTO users(id,openid,nickname) VALUES(1,'player1','甲'),(2,'player2','乙')"),
+      d.prepare("INSERT INTO rooms(id,room_code,owner_id) VALUES(1,'OLD001',1)"),
+      d.prepare('INSERT INTO room_users(room_id,user_id,score) VALUES(1,1,-2),(1,2,2)'),
+      d.prepare('INSERT INTO transactions(room_id,from_user_id,to_user_id,amount) VALUES(1,1,2,2)')
+    ]);
+    const { data } = await loginAt(legacy, 'http://local.test', 'fixture-code');
+    const res = await legacy.dispatchFetch('http://local.test/api/room/poll?room_id=1&bill_paged=1', {
+      headers: { authorization: 'Bearer ' + data.token }
+    });
+    const snapshot = (await res.json()).data;
+    assert.equal(snapshot.bill_stats.valid_count, 1);
+    assert.equal(snapshot.bill_stats.player_totals.find(p => p.user_id === 2).net, 2);
+    assert.equal(await d.prepare('SELECT bill_count FROM rooms WHERE id=1').first('bill_count'), null);
+    assert.ok(await d.prepare("SELECT name FROM sqlite_master WHERE name='idx_tx_valid_room_time'").first());
+  } finally {
+    await legacy.dispose();
+  }
+});
+
+test('长局首屏和个人过期检查的读取量不随历史流水或无关房间线性增长', async () => {
+  const { outputFiles } = buildSync({
+    entryPoints: [resolve(server, 'src/services/room.ts')], bundle: true, format: 'cjs', write: false
+  });
+  const services = { exports: {} };
+  new Function('module', outputFiles[0].text)(services);
+  const local = new Miniflare(workerOptions);
+  try {
+    const d = await local.getD1Database('DB');
+    await initializeDatabase(d);
+    await d.batch([
+      d.prepare("INSERT INTO users(id,openid,nickname) VALUES (1,'a','甲'),(2,'b','乙'),(3,'c','丙'),(4,'d','丁')"),
+      d.prepare("INSERT INTO rooms(id,room_code,owner_id,bill_count,valid_bill_count) VALUES(1,'ACTIVE',1,6000,6000)"),
+      d.prepare(`INSERT INTO room_users(room_id,user_id,score,bill_count,income_cents,expense_cents)
+        VALUES(1,1,-6000,6000,0,600000),(1,2,6000,6000,600000,0),(1,3,0,0,0,0),(1,4,0,0,0,0)`),
+      d.prepare(`WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<6000)
+        INSERT INTO transactions(room_id,from_user_id,to_user_id,amount) SELECT 1,1,2,1 FROM seq`),
+      d.prepare(`WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<1000)
+        INSERT INTO rooms(room_code,owner_id) SELECT 'R'||i,2 FROM seq`)
+    ]);
+    let reads = 0;
+    const measured = {
+      prepare: d.prepare.bind(d),
+      async batch(statements) {
+        const replies = await d.batch(statements);
+        for (const reply of replies) reads += reply.meta.rows_read;
+        return replies;
+      }
+    };
+    const state = await services.exports.fetchRoomState(measured, 1, true, 1);
+    assert.equal(state.transactions.length, 30);
+    assert.equal(state.bill_stats.valid_count, 6000);
+    assert.ok(reads > 0 && reads < 300, 'snapshot rows_read=' + reads);
+
+    reads = 0;
+    measured.prepare = sql => {
+      const statement = d.prepare(sql);
+      if (!sql.includes(' AS has_tx')) return statement;
+      return { bind: (...args) => ({
+        async all() {
+          const result = await statement.bind(...args).all();
+          reads += result.meta.rows_read;
+          return result;
+        }
+      }) };
+    };
+    await services.exports.maintainRooms({ DB: measured, ROOM_DO: {} }, 1);
+    assert.ok(reads > 0 && reads < 100, 'cleanup rows_read=' + reads);
+  } finally {
+    await local.dispose();
+  }
 });

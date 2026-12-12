@@ -4,7 +4,8 @@ import { RoomDO } from './do/RoomDO';
 import { adminRoutes } from './routes/admin';
 import { roomRoutes } from './routes/room';
 import { userRoutes } from './routes/user';
-import { autoSettleInactiveRooms, cleanupExpiredRooms } from './services/room';
+import { maintainRooms } from './services/room';
+import { ensureSchema } from './db/schema';
 import type { AppEnv, Bindings } from './types';
 import { jsonErr } from './utils/response';
 
@@ -41,13 +42,6 @@ export default {
 
   // 定时任务：每 30 分钟清理超时单人无效房 + 自动结算 1 小时无活跃流水的房间
   async scheduled(_event: ScheduledEvent, env: Bindings, ctx: ExecutionContext) {
-    ctx.waitUntil(
-      (async () => {
-        console.log('[Cron Cleanup] 开始执行定时清理与自动结算检测...');
-        await cleanupExpiredRooms(env.DB).catch((e) => console.error('[Cron Cleanup] 清理失败:', e));
-        await autoSettleInactiveRooms(env.DB, env.ROOM_DO);
-        console.log('[Cron Cleanup] 定时任务执行完毕。');
-      })()
-    );
+    ctx.waitUntil(ensureSchema(env.DB).then(() => maintainRooms(env)));
   }
 };

@@ -1,11 +1,5 @@
-/**
- * 将数值安全四舍五入到最多 2 位小数，避免 IEEE 754 浮点误差积累
- */
-export function roundScore(value: unknown): number {
-  const num = typeof value === 'number' ? value : parseFloat(String(value ?? 0));
-  if (!Number.isFinite(num)) return 0;
-  return Math.round((num + Number.EPSILON) * 100) / 100;
-}
+import { roundScore } from '../../../miniprogram/shared/score.js';
+export { roundScore };
 
 /**
  * 校验正数分值是否在合理范围内 (0, max]
