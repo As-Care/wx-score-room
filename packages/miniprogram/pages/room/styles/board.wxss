@@ -1,0 +1,338 @@
+/* 房间页样式表 */
+
+.room-page {
+  height: 100vh;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+}
+
+.content-wrapper {
+  display: flex;
+  flex-direction: column;
+  flex: 1; /* 吃满除导航栏外的全部垂直高度 */
+  min-height: 0; /* 防止子元素内容溢出撑爆布局 */
+  box-sizing: border-box;
+}
+
+.pending-score {
+  margin: 8rpx 30rpx;
+  padding: 12rpx 20rpx;
+  gap: 16rpx;
+  border: 1px solid var(--theme-color-green);
+  border-radius: 12rpx;
+  color: var(--text-primary);
+  font-size: 26rpx;
+}
+
+.pending-score-detail {
+  color: var(--text-secondary);
+  font-size: 24rpx;
+  overflow-wrap: anywhere;
+}
+
+.pending-score van-button {
+  flex-shrink: 0;
+}
+
+/* 头部状态卡片 */
+.room-header-card {
+  margin-top: 15rpx;
+  position: relative;
+}
+
+.card-section-title {
+  font-size: 28rpx;
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+.tea-stats {
+  display: flex;
+  align-items: baseline;
+}
+
+.tea-current {
+  font-size: 56rpx;
+  font-weight: bold;
+  color: var(--theme-color-green);
+  text-shadow: 0 0 20rpx rgba(6, 214, 160, 0.4);
+}
+
+.tea-slash {
+  font-size: 32rpx;
+  color: var(--text-secondary);
+  margin: 0 10rpx;
+}
+
+.tea-total {
+  font-size: 30rpx;
+  color: #1e2a27;
+}
+
+/* 发光进度条 */
+.tea-progress-wrapper {
+  width: 100%;
+  height: 12rpx;
+  background-color: rgba(0, 0, 0, 0.05);
+  border-radius: 6rpx;
+  margin-top: 30rpx;
+  position: relative;
+  overflow: hidden;
+}
+
+.tea-progress-bar {
+  height: 100%;
+  background: linear-gradient(
+    90deg,
+    var(--theme-color-blue) 0%,
+    var(--theme-color-green) 100%
+  );
+  border-radius: 6rpx;
+  transition: width 0.5s ease-out;
+}
+
+.tea-progress-glow {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  background: linear-gradient(
+    90deg,
+    var(--theme-color-blue) 0%,
+    var(--theme-color-green) 100%
+  );
+  filter: blur(4px);
+  opacity: 0.6;
+  border-radius: 6rpx;
+  transition: width 0.5s ease-out;
+}
+
+/* 茶水钱满额徽章 */
+.tea-completed-badge {
+  background: rgba(11, 155, 119, 0.08);
+  border: 1px solid rgba(11, 155, 119, 0.25);
+  color: var(--theme-color-green);
+  font-size: 24rpx;
+  font-weight: 600;
+  padding: 10rpx;
+  border-radius: 12rpx;
+  margin-top: 24rpx;
+  box-shadow: 0 0 15rpx rgba(11, 155, 119, 0.05);
+}
+
+/* 邀请与分享按钮栏 */
+.room-action-bar {
+  margin: 0 30rpx 20rpx;
+  gap: 20rpx;
+}
+
+.action-btn {
+  flex: 1;
+  height: 80rpx;
+  border-radius: 20rpx;
+  font-size: 28rpx;
+  font-weight: 600;
+  border: none;
+  color: #ffffff;
+  padding: 0;
+  margin: 0;
+}
+
+.action-btn::after {
+  border: none;
+}
+
+.btn-blue-shadow {
+  background: linear-gradient(135deg, #0077b6 0%, #0096c7 100%);
+  box-shadow: 0 8rpx 20rpx rgba(0, 150, 199, 0.15);
+}
+
+.btn-green-shadow {
+  background: linear-gradient(135deg, #0b9b77 0%, #06d6a0 100%);
+  box-shadow: 0 8rpx 20rpx rgba(11, 155, 119, 0.15);
+}
+
+/* 玩家列表排版区 */
+.players-section {
+  margin: 20rpx 30rpx 0;
+}
+
+.section-header {
+  margin-bottom: 20rpx;
+}
+
+.section-title {
+  font-size: 30rpx;
+  font-weight: bold;
+  color: #1e2a27;
+  display: inline-flex;
+  align-items: center;
+}
+
+.section-icon {
+  margin-right: 8rpx;
+  line-height: 1;
+  position: relative;
+  top: -4rpx; /* 微调上移 4rpx，完美解决系统 Emoji 的物理偏斜问题 */
+}
+
+.section-tip {
+  font-size: 24rpx;
+  color: var(--text-secondary);
+}
+
+/* 横向滚动列表容器 (添加 padding-bottom 留出阴影渲染空间，消除切阴影黑线) */
+.players-scroll-container {
+  width: 100%;
+  white-space: nowrap;
+  margin-bottom: 12rpx;
+  box-sizing: border-box;
+}
+
+.players-row {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap; /* 强行单行排布 */
+  width: 100%;
+  box-sizing: border-box;
+  gap: 12rpx; /* 卡片之间的间距 */
+  padding: 6rpx 4rpx 8rpx 4rpx; /* 没有阴影后，底部内边距收紧为 8rpx，使整体更紧凑 */
+}
+
+/* 统一玩家卡片样式 (设定基础样式，去除阴影，应用轻盈微边框) */
+.player-card {
+  flex: 0 0 calc((100% - 48rpx) / 5); /* 默认 5 个以上时固定为 20% 宽度 */
+  margin: 0 !important;
+  padding: 16rpx 4rpx !important;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  box-sizing: border-box;
+  min-width: 0;
+  box-shadow: none !important; /* 彻底去除用户卡片阴影效果 */
+  border: 1px solid rgba(11, 40, 34, 0.07) !important; /* 精致淡色实体描边，代替投影界定边缘 */
+}
+
+/* 1和2个人的时候宽度为 33% (平分 3 等分) */
+.players-count-1 .player-card,
+.players-count-2 .player-card {
+  flex: 0 0 calc((100% - 24rpx) / 3);
+}
+
+/* 3个人的时候宽度为等分 (3 等分) */
+.players-count-3 .player-card {
+  flex: 0 0 calc((100% - 24rpx) / 3);
+}
+
+/* 4个人的时候宽度为等分 (4 等分) */
+.players-count-4 .player-card {
+  flex: 0 0 calc((100% - 36rpx) / 4);
+}
+
+/* 5个人的时候宽度为等分 (5 等分) */
+.players-count-5 .player-card {
+  flex: 0 0 calc((100% - 48rpx) / 5);
+}
+
+/* 头像外层独立的 container */
+.player-avatar-container {
+  position: relative;
+  margin-bottom: 8rpx;
+  margin-top: 6rpx;
+}
+
+/* 通用头像及文字代用头像 (尺寸整体变小至 80rpx * 80rpx) */
+.player-avatar-box {
+  width: 80rpx;
+  height: 80rpx;
+  border-radius: 50%;
+  overflow: hidden;
+  background-color: rgba(0, 0, 0, 0.02);
+  border: 2px solid rgba(0, 150, 199, 0.25);
+  transition: all 0.2s ease;
+}
+
+/* 在线状态指示小圆点 */
+.status-dot {
+  position: absolute;
+  top: 12rpx;
+  left: 12rpx;
+  width: 16rpx;
+  height: 16rpx;
+  border-radius: 50%;
+  border: 2rpx solid #ffffff;
+  z-index: 5;
+  transition: all 0.2s ease;
+}
+
+.status-dot.online {
+  background-color: #28a745;
+  box-shadow: 0 0 6rpx rgba(40, 167, 69, 0.6);
+}
+
+.status-dot.offline {
+  background-color: #abb8c3;
+}
+
+/* 在线和离线的头像边框阴影 */
+.player-avatar-box.avatar-online {
+  border-color: rgba(40, 167, 69, 0.4) !important;
+  box-shadow: 0 4rpx 10rpx rgba(40, 167, 69, 0.25) !important;
+}
+
+.player-avatar-box.avatar-offline {
+  border-color: rgba(171, 184, 195, 0.4) !important;
+  box-shadow: 0 4rpx 10rpx rgba(171, 184, 195, 0.2) !important;
+}
+
+.player-avatar {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+}
+
+.player-avatar-text {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #e6f2f0 0%, #b2ebd8 100%);
+  color: var(--theme-color-green);
+  font-size: 26rpx; /* 文字代用头像字体略微收小 */
+  font-weight: bold;
+}
+
+.player-info-box {
+  width: 100%;
+  align-items: center;
+}
+
+.player-nickname {
+  font-size: 24rpx; /* 昵称字体稍微收小，防止在一行折行 */
+  color: #1e2a27;
+  font-weight: bold;
+  max-width: 95%;
+  line-height: 32rpx;
+  margin-bottom: 4rpx;
+}
+
+.player-score {
+  font-weight: bold;
+  font-size: 28rpx; /* 分数数值字体微调为 28rpx，防止大位数溢出 */
+  line-height: 34rpx;
+  margin-top: 6rpx;
+}
+
+.score-positive {
+  color: #d90429;
+  text-shadow: 0 0 10rpx rgba(217, 4, 41, 0.1);
+}
+
+.score-negative {
+  color: var(--theme-color-green);
+  text-shadow: 0 0 10rpx rgba(11, 155, 119, 0.1);
+}
+
+.score-zero {
+  color: #1e2a27;
+}

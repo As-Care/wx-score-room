@@ -197,7 +197,7 @@ Page({
     const range = this.data.timeRange || 'all';
 
     app.request({
-      url: `/api/user/history?page=${targetPage}&limit=${limit}&range=${range}`,
+      url: `/api/user/history?page=${targetPage}&limit=${limit}&range=${range}${targetPage > 1 ? '&history_only=1' : ''}`,
       method: 'GET',
       loading: false,
       silent: silentSWR
@@ -214,6 +214,17 @@ Page({
         accumulated_tea_money: sanitizeScore(item.accumulated_tea_money),
         created_at: item.created_at ? formatLocalTime(item.created_at) : ''
       }));
+
+      if (targetPage > 1 && !data.summary) {
+        this.setData({
+          historyRooms: [...this.data.historyRooms, ...formattedHistory],
+          hasOwnedRoom: this.data.hasOwnedRoom || formattedHistory.some(r => r.is_owner),
+          hasMore: formattedHistory.length === limit,
+          isLoading: false,
+          page: targetPage + 1
+        });
+        return;
+      }
 
       const summary = data.summary || { total: 0, wins: 0, losses: 0, total_score: 0 };
       const wins = summary.wins || 0;

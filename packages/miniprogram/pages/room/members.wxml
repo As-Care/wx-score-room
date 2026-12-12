@@ -1,0 +1,142 @@
+<!-- 弹窗 5：房主添加虚拟牌友弹窗 -->
+<van-popup
+  show="{{ showAddGuestModal }}"
+  round
+  position="bottom"
+  bind:close="onCloseAddGuestPopup"
+  custom-style="padding-bottom: {{keyboardHeight > 0 ? keyboardHeight + 'px' : '40rpx'}}; border-radius: 40rpx 40rpx 0 0; transition: padding-bottom 0.12s ease-out;"
+>
+  <view class="guest-popup-content flex-column" style="padding: 40rpx;">
+    <text class="popup-title" style="margin-bottom: 10rpx;">🎭 添加虚拟牌友</text>
+    <text class="guest-popup-desc">适合未扫码或不便操作手机的牌友，加入后由房主代为记分并参与排名与极简结算。</text>
+
+    <van-field
+      label="牌友昵称"
+      placeholder="例如：老王、三叔"
+      value="{{inputGuestNickname}}"
+      maxlength="{{16}}"
+      bind:change="onGuestNicknameChange"
+      input-align="right"
+      adjust-position="{{false}}"
+      bind:focus="onInputFocus"
+      bind:blur="onInputBlur"
+    />
+
+    <view class="popup-actions flex-row justify-between" style="margin-top: 40rpx; width: 100%;">
+      <view style="width: 48%;">
+        <van-button custom-class="btn-outline" block bindtap="onCloseAddGuestPopup">取消</van-button>
+      </view>
+      <view style="width: 48%;">
+        <van-button custom-class="btn-green" block disabled="{{!inputGuestNickname}}" bindtap="submitAddGuest">确认添加</van-button>
+      </view>
+    </view>
+  </view>
+</van-popup>
+
+<!-- 弹窗 6：房内成员管理弹窗（退房 / 移出 / 转让房主 / 虚拟牌友代记快捷入口） -->
+<van-popup
+  show="{{ showMemberModal }}"
+  round
+  closeable
+  position="bottom"
+  bind:close="onCloseMemberPopup"
+  custom-style="border-radius: 40rpx 40rpx 0 0; max-height: 75vh;"
+>
+  <view class="member-popup-content flex-column" style="padding: 40rpx 36rpx 46rpx;">
+    <text class="popup-title" style="margin-bottom: 8rpx;">👥 {{isOwner ? '房内成员管理' : '房间成员列表'}}</text>
+    <text class="member-popup-sub">{{isOwner ? '可移出未产生流水的成员、转让房主，或直接代虚拟牌友出分' : '未产生记分流水时可自行退出当前房间'}}</text>
+
+    <scroll-view scroll-y="true" class="member-list-scroll">
+      <view class="member-row flex-row align-center justify-between" wx:for="{{players}}" wx:key="user_id">
+        <view class="member-left flex-row align-center" style="flex: 1; min-width: 0;">
+          <view class="member-avatar-box flex-center {{item.is_guest === 1 ? 'avatar-guest' : ''}}">
+            <image class="player-avatar" src="{{item.avatar_url}}" mode="aspectFill" wx:if="{{item.avatar_url}}"></image>
+            <view class="player-avatar-text flex-center {{item.is_guest === 1 ? 'guest-avatar-text' : ''}}" wx:else>{{item.nickname[0] || '?'}}</view>
+          </view>
+          <view class="flex-column" style="min-width: 0; flex: 1;">
+            <view class="flex-row align-center">
+              <text class="member-name ellipsis">{{item.nickname}}</text>
+              <text class="member-tag tag-owner" wx:if="{{item.user_id === roomInfo.owner_id}}">房主</text>
+              <text class="member-tag tag-me" wx:if="{{item.user_id === myUserId}}">我</text>
+              <text class="member-tag tag-guest" wx:if="{{item.is_guest === 1}}">虚拟牌友</text>
+            </view>
+            <text class="member-score-sub">当前积分：{{item.score > 0 ? '+' + item.score : item.score}} 分</text>
+          </view>
+        </view>
+
+        <!-- 操作区 -->
+        <view class="member-actions flex-row align-center" wx:if="{{item.user_id !== myUserId}}">
+          <block wx:if="{{isOwner}}">
+            <block wx:if="{{item.is_guest === 1}}">
+              <view class="member-mini-btn btn-proxy" bindtap="onOpenGuestProxyScore" data-user="{{item}}">代出分</view>
+              <view class="member-mini-btn btn-rename" bindtap="onOpenRenameGuest" data-user="{{item}}">改名</view>
+            </block>
+            <block wx:else>
+              <view class="member-mini-btn btn-remark" bindtap="onOpenRemarkModal" data-user="{{item}}">备注</view>
+              <view class="member-mini-btn btn-transfer" bindtap="onTransferOwner" data-user="{{item}}">转房主</view>
+            </block>
+
+            <view class="member-mini-btn btn-kick" wx:if="{{item.has_tx === 0 && item.score === 0}}" bindtap="onKickMember" data-user="{{item}}">移出</view>
+            <text class="member-muted-tip" wx:else>有流水</text>
+          </block>
+          <view class="member-mini-btn btn-remark" wx:elif="{{item.is_guest !== 1}}" bindtap="onOpenRemarkModal" data-user="{{item}}">备注</view>
+        </view>
+        <view class="member-actions flex-row align-center" wx:elif="{{isOwner}}">
+          <text class="member-muted-tip">本人</text>
+        </view>
+      </view>
+    </scroll-view>
+
+    <!-- 非房主底部退房操作区 -->
+    <view class="member-leave-footer" wx:if="{{!isOwner}}">
+      <van-button
+        wx:if="{{myCanLeave}}"
+        type="danger"
+        plain
+        block
+        round
+        bindtap="onLeaveRoom"
+      >
+        退出当前房间
+      </van-button>
+      <view class="leave-disabled-tip flex-center" wx:else>
+        <text>您在本房已产生记分流水，暂不可退出房间</text>
+      </view>
+    </view>
+  </view>
+</van-popup>
+
+<!-- 弹窗 7：修改虚拟牌友昵称弹窗 -->
+<van-popup
+  show="{{ showRenameGuestModal }}"
+  round
+  position="bottom"
+  bind:close="onCloseRenameGuestPopup"
+  custom-style="padding-bottom: {{keyboardHeight > 0 ? keyboardHeight + 'px' : '40rpx'}}; border-radius: 40rpx 40rpx 0 0; transition: padding-bottom 0.12s ease-out;"
+>
+  <view class="guest-popup-content flex-column" style="padding: 40rpx;">
+    <text class="popup-title" style="margin-bottom: 10rpx;">✏️ 修改虚拟牌友昵称</text>
+    <text class="guest-popup-desc guest-rename-desc">新昵称会实时同步给全房玩家，历史流水也会更新。</text>
+
+    <van-field
+      label="新昵称"
+      placeholder="请输入新昵称（最多16字）"
+      value="{{inputRenameGuestNickname}}"
+      maxlength="{{16}}"
+      bind:change="onRenameGuestInput"
+      input-align="right"
+      adjust-position="{{false}}"
+      bind:focus="onInputFocus"
+      bind:blur="onInputBlur"
+    />
+
+    <view class="popup-actions flex-row justify-between" style="margin-top: 40rpx; width: 100%;">
+      <view style="width: 48%;">
+        <van-button custom-class="btn-outline" block bindtap="onCloseRenameGuestPopup">取消</van-button>
+      </view>
+      <view style="width: 48%;">
+        <van-button custom-class="btn-green" block disabled="{{!inputRenameGuestNickname}}" bindtap="submitRenameGuest">确认修改</van-button>
+      </view>
+    </view>
+  </view>
+</van-popup>

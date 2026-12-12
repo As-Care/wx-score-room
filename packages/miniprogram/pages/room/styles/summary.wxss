@@ -1,0 +1,77 @@
+/* 对局时长与有效手数统计条 */
+.match-stats-bar {
+  margin-top: 18rpx;
+  padding-top: 14rpx;
+  border-top: 1px dashed rgba(11, 40, 34, 0.08);
+}
+
+.match-stats-item {
+  font-size: 22rpx;
+  color: #6b847e;
+  font-weight: 500;
+}
+
+.settle-duration-meta {
+  font-size: 22rpx;
+  color: #6b847e;
+  margin-bottom: 12rpx;
+}
+
+/* 走势图容器默认背景 */
+.canvas-container {
+  background: rgba(255, 255, 255, 0.45);
+}
+
+.canvas-container-dark {
+  background: rgba(16, 25, 23, 0.55);
+}
+
+/* 按指定玩家筛选流水面板 */
+.player-filter-panel {
+  margin-bottom: 8rpx;
+}
+
+.player-filter-scroll {
+  width: 100%;
+  white-space: nowrap;
+}
+
+.player-filter-row {
+  display: inline-flex;
+  gap: 10rpx;
+  padding: 4rpx 2rpx 10rpx;
+}
+
+.player-filter-chip {
+  padding: 8rpx 20rpx;
+  border-radius: 999rpx;
+  font-size: 22rpx;
+  color: #596c68;
+  background: rgba(0, 0, 0, 0.04);
+  border: 1px solid rgba(0, 0, 0, 0.06);
+  flex-shrink: 0;
+}
+
+.player-filter-chip.active {
+  background: rgba(11, 155, 119, 0.14);
+  color: #0b9b77;
+  border-color: rgba(11, 155, 119, 0.4);
+  font-weight: 700;
+}
+
+.player-filter-summary {
+  padding: 10rpx 16rpx;
+  border-radius: 12rpx;
+  background: rgba(11, 155, 119, 0.06);
+  font-size: 21rpx;
+}
+
+.pfs-label {
+  color: #4b6b66;
+  font-weight: 600;
+}
+
+.pfs-detail {
+  color: #0b9b77;
+  font-weight: 700;
+}

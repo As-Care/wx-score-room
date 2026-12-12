@@ -1,4 +1,4 @@
-const { calculateSettleSchemes } = require('./settle');
+const { calculateSettleSchemes, toCents, rankPlayers } = require('../shared/score');
 
 const STORAGE_KEY = 'offlineScoreLedger';
 const HISTORY_STORAGE_KEY = 'offlineScoreHistory';
@@ -50,7 +50,7 @@ function recordTransfer(ledger, fromId, toId, amount) {
   if (fromId === toId) throw new Error('加分和减分玩家不能相同');
   const raw = typeof amount === 'number' || typeof amount === 'string' ? String(amount).trim() : '';
   if (!/^(?:\d+(?:\.\d{0,2})?|\.\d{1,2})$/.test(raw)) throw new Error('请输入正分值，最多两位小数');
-  const cents = Math.round(Number(raw) * 100);
+  const cents = toCents(raw);
   if (cents < 1 || cents > MAX_CENTS) throw new Error('每笔分值须在 0.01 至 1000000 之间');
   const lastId = ledger.entries.length ? ledger.entries[ledger.entries.length - 1].id : 0;
   const entry = { id: lastId + 1, fromId, toId, cents, createdAt: Date.now() };
@@ -229,7 +229,7 @@ function createHistoryRecord(ledger, settledAt = Date.now()) {
   if (!ledger.entries.length) throw new Error('暂无记分记录，无需结算');
   if (!isValidTimestamp(settledAt)) throw new Error('结算时间无效');
   const view = getLedgerView(ledger);
-  const rankedPlayers = [...view.players].sort((a, b) => b.score - a.score || a.id - b.id);
+  const rankedPlayers = rankPlayers(view.players);
   const id = `offline_${settledAt}_${Math.random().toString(36).slice(2, 8)}`;
   return {
     id,

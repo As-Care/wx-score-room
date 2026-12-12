@@ -1,0 +1,311 @@
+/* 头像上方浮动的小黄标 “我” */
+.me-badge {
+  position: absolute;
+  top: -12rpx;
+  left: 50%;
+  transform: translateX(-50%);
+  background-color: #ffd700;
+  color: #5c4308;
+  font-size: 16rpx;
+  font-weight: bold;
+  padding: 2rpx 10rpx;
+  border-radius: 8rpx;
+  z-index: 10;
+  box-shadow: 0 2rpx 6rpx rgba(255, 215, 0, 0.3);
+  white-space: nowrap;
+}
+
+/* 弹窗副标题-我的分数提示 */
+.popup-subtitle-score {
+  font-size: 26rpx;
+  color: var(--text-secondary);
+  margin-bottom: 30rpx;
+  font-weight: 500;
+}
+
+/* 手动刷新分数按钮 */
+.refresh-action {
+  background: rgba(11, 155, 119, 0.08);
+  border: 1px solid rgba(11, 155, 119, 0.15);
+  padding: 4rpx 14rpx;
+  border-radius: 8rpx;
+  transition: all 0.2s ease;
+}
+
+.refresh-action:active {
+  background: rgba(11, 155, 119, 0.15);
+  opacity: 0.8;
+}
+
+.refresh-icon-container {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-right: 6rpx;
+  line-height: 1;
+}
+
+.refresh-text {
+  font-size: 20rpx;
+  color: var(--theme-color-green);
+  font-weight: 500;
+  line-height: 1;
+}
+
+/* 刷新旋转动效 */
+@keyframes spin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+.spinning {
+  animation: spin 0.8s linear infinite;
+}
+
+/* 房间内修改头像和昵称组件样式 */
+.room-profile-setup {
+  margin-top: 10rpx;
+  margin-bottom: 20rpx;
+  width: 100%;
+}
+
+.room-avatar-wrapper {
+  width: 130rpx;
+  height: 130rpx;
+  border-radius: 50%;
+  padding: 0;
+  margin: 0 0 20rpx 0;
+  border: 3rpx solid rgba(0, 150, 199, 0.3);
+  box-shadow: 0 0 15rpx rgba(0, 150, 199, 0.08);
+  position: relative;
+  overflow: hidden;
+  background-color: transparent !important;
+}
+
+.room-avatar-wrapper::after {
+  border: none;
+}
+
+.room-avatar {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+}
+
+.room-avatar-placeholder {
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(135deg, #e6f2f0 0%, #b2ebd8 100%);
+  border-radius: 50%;
+}
+
+.room-placeholder-text {
+  font-size: 18rpx;
+  color: var(--theme-color-green);
+  margin-top: 6rpx;
+  font-weight: 600;
+}
+
+.room-avatar-hover-tip {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 40rpx;
+  background: rgba(0, 0, 0, 0.4);
+  font-size: 16rpx;
+}
+
+.room-nickname-input {
+  width: 60%;
+  height: 70rpx;
+  min-height: 70rpx;
+  line-height: 70rpx;
+  text-align: center;
+  font-size: 30rpx;
+  font-weight: 600;
+  color: #1e2a27;
+  border-bottom: 2rpx solid rgba(0, 0, 0, 0.1);
+  padding: 0;
+  margin-bottom: 20rpx;
+}
+
+.room-nickname-input:focus {
+  border-bottom: 2rpx solid var(--theme-color-blue);
+}
+
+.btn-green-save {
+  background: linear-gradient(135deg, #0b9b77 0%, #06d6a0 100%) !important;
+  color: #ffffff !important;
+  border: none !important;
+  box-shadow: 0 4rpx 10rpx rgba(11, 155, 119, 0.15) !important;
+  border-radius: 12rpx !important;
+  font-weight: bold !important;
+  font-size: 24rpx !important;
+  height: 60rpx !important;
+  line-height: 58rpx !important;
+  width: 220rpx !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+}
+
+/* 撤销样式 */
+.tx-item {
+  position: relative; /* 必须是 relative，好让 mask 能绝对定位覆盖它 */
+}
+
+.undone-item {
+  opacity: 0.55; /* 弱化视觉 */
+}
+
+.tx-undone-mask {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  background-color: rgba(255, 255, 255, 0.35);
+  z-index: 5;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  border-radius: 12rpx;
+  pointer-events: auto; /* 拦截所有点击事件，不让子元素产生点击 */
+}
+
+.tx-undone-text {
+  font-size: 22rpx;
+  font-weight: bold;
+  color: #d90429;
+  border: 2rpx dashed #d90429;
+  padding: 4rpx 16rpx;
+  border-radius: 8rpx;
+  background-color: rgba(255, 255, 255, 0.9);
+  transform: rotate(-7deg); /* 倾斜盖章效果 */
+}
+
+/* 昵称特别着色 */
+.my-name {
+  color: var(--theme-color-green) !important;
+  font-weight: bold;
+}
+
+/* 茶水设置方式选择器 */
+.tea-mode-tabs {
+  background-color: rgba(0, 0, 0, 0.03);
+  border-radius: 8rpx;
+  padding: 4rpx;
+}
+
+.tea-mode-tab {
+  font-size: 24rpx;
+  color: #809a96;
+  padding: 8rpx 20rpx;
+  border-radius: 6rpx;
+  transition: all 0.2s ease;
+}
+
+.tea-mode-tab.active {
+  background-color: #ffffff;
+  color: var(--theme-color-green);
+  font-weight: bold;
+  box-shadow: 0 2rpx 6rpx rgba(0, 0, 0, 0.05);
+}
+
+.tea-mode-desc {
+  font-size: 22rpx;
+  color: var(--text-secondary);
+  margin-left: 12rpx;
+  font-weight: 500;
+}
+
+/* 对账单 Tab 选择器与支出收入着色 */
+.bill-header-row {
+  display: flex;
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.bill-tabs {
+  background-color: rgba(0, 0, 0, 0.03);
+  border-radius: 8rpx;
+  padding: 4rpx;
+  display: flex;
+  flex-direction: row;
+}
+
+.bill-tab {
+  font-size: 22rpx;
+  color: #809a96;
+  padding: 6rpx 16rpx;
+  border-radius: 6rpx;
+  transition: all 0.2s ease;
+}
+
+.bill-tab.active {
+  background-color: #ffffff;
+  color: var(--theme-color-green);
+  font-weight: bold;
+  box-shadow: 0 2rpx 6rpx rgba(0, 0, 0, 0.05);
+}
+
+.tx-amount-expense {
+  color: var(--theme-color-green) !important; /* 绿色支出 */
+  font-weight: bold;
+}
+
+.tx-amount-income {
+  color: #ee0a24 !important; /* 红色收入 */
+  font-weight: bold;
+}
+
+.full-page-loading {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background-color: #edf2f0;
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+}
+
+/* 快捷分值标签样式 */
+.quick-scores-container {
+  width: 100%;
+  padding: 0 10rpx;
+  box-sizing: border-box;
+  margin-bottom: 24rpx;
+}
+
+.quick-scores-row {
+  display: flex;
+  flex-direction: row;
+  justify-content: space-between;
+  width: 100%;
+}
+
+.quick-score-tag {
+  flex: 1;
+  margin: 0 8rpx;
+  height: 60rpx;
+  background: #f1f5f3;
+  color: #596c68;
+  border-radius: 12rpx;
+  font-size: 24rpx;
+  font-weight: 500;
+  border: 1rpx solid rgba(0, 0, 0, 0.03);
+  transition: all 0.15s ease;
+}
+
+.quick-score-tag.active {
+  background: rgba(11, 155, 119, 0.1);
+  color: #0b9b77;
+  border-color: rgba(11, 155, 119, 0.2);
+  font-weight: bold;
+}

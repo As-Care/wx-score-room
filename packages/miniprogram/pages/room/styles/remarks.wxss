@@ -1,0 +1,59 @@
+/* 好友备注入口与弹窗辅助样式 */
+.score-remark-bar {
+  width: 100%;
+  margin-bottom: 18rpx;
+  padding: 12rpx 18rpx;
+  border-radius: 16rpx;
+  background: rgba(11, 155, 119, 0.06);
+  border: 1px solid rgba(11, 155, 119, 0.14);
+  gap: 14rpx;
+}
+
+.score-remark-origin {
+  flex: 1;
+  min-width: 0;
+  font-size: 23rpx;
+  color: var(--text-secondary);
+}
+
+.score-remark-btn {
+  flex-shrink: 0;
+  gap: 6rpx;
+  padding: 6rpx 16rpx;
+  border-radius: 999rpx;
+  background: rgba(0, 150, 199, 0.1);
+  border: 1px solid rgba(0, 150, 199, 0.22);
+  color: var(--theme-color-blue);
+  font-size: 22rpx;
+  font-weight: 600;
+}
+
+.btn-remark {
+  background: rgba(0, 150, 199, 0.1);
+  color: var(--theme-color-blue);
+  border: 1px solid rgba(0, 150, 199, 0.22);
+}
+
+.remark-clear-row {
+  width: 100%;
+  justify-content: flex-end;
+  margin-top: -8rpx;
+}
+
+.remark-clear-link {
+  font-size: 23rpx;
+  color: var(--theme-color-blue);
+  padding: 6rpx 4rpx;
+}
+
+.theme-dark .score-remark-bar {
+  background: rgba(16, 212, 160, 0.09);
+  border-color: rgba(16, 212, 160, 0.22);
+}
+
+.theme-dark .score-remark-btn,
+.theme-dark .btn-remark {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.28);
+  color: #38bdf8;
+}

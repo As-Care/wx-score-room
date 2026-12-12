@@ -1,0 +1,102 @@
+/* 对账流水账 (占用页面剩余空间，并在小屏上撑开最小高度) */
+.tx-history-card {
+  padding: 30rpx 30rpx 10rpx 30rpx;
+  flex: 1; /* 自动撑满剩余高度 */
+  display: flex;
+  flex-direction: column;
+  min-height: 520rpx; /* 卡片整体最小高度为 520rpx，适配极小屏手机 */
+  box-sizing: border-box;
+  margin-bottom: 24rpx !important;
+}
+
+.tx-list {
+  display: flex;
+  flex-direction: column;
+  flex: 1; /* 列表占据卡片内部剩余全部高度 */
+  min-height: 0; /* 允许高度在 flex 内收缩以正常唤起滚动条 */
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.tx-item {
+  border-bottom: 1px solid rgba(0, 0, 0, 0.04);
+  padding: 20rpx 0;
+}
+
+.tx-item:last-child {
+  border-bottom: none;
+}
+
+.tx-flow {
+  font-size: 28rpx;
+  color: #1e2a27;
+}
+
+.tx-arrow {
+  color: var(--text-secondary);
+  margin: 0 10rpx;
+  font-size: 22rpx;
+}
+
+.text-green-glow {
+  color: var(--theme-color-green);
+  font-weight: bold;
+}
+
+.tx-time {
+  font-size: 20rpx;
+  color: var(--text-secondary);
+  margin-top: 6rpx;
+}
+
+.tx-amount {
+  font-size: 30rpx;
+  font-weight: bold;
+  color: var(--theme-color-blue);
+}
+
+.tx-tea-detail {
+  font-size: 20rpx;
+  color: var(--text-secondary);
+}
+
+.tx-right-box {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 15rpx;
+}
+
+.tx-undo-btn {
+  width: 50rpx;
+  height: 50rpx;
+  border-radius: 50%;
+  background: rgba(217, 4, 41, 0.06);
+  border: 1px solid rgba(217, 4, 41, 0.15);
+}
+
+.tx-undo-btn:active {
+  background: rgba(217, 4, 41, 0.12);
+}
+
+.tx-empty {
+  padding: 40rpx 0;
+  color: var(--text-secondary);
+  font-size: 26rpx;
+}
+
+.tx-load-more {
+  flex: none;
+  width: 100%;
+  margin: 8rpx 0;
+  padding: 16rpx;
+  background: transparent;
+  color: #08765c;
+  font-size: 26rpx;
+  line-height: 44rpx;
+}
+
+.tx-load-more::after {
+  border: none;
+}

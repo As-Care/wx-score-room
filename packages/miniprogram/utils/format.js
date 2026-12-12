@@ -1,3 +1,5 @@
+const { roundScore: sanitizeScore } = require('../shared/score');
+
 /**
  * 格式化 UTC 时间字符串为本地时区时间 (YYYY-MM-DD HH:mm)
  */
@@ -32,16 +34,6 @@ function formatLocalTime(utcString) {
   const ts = parseUtcTimestamp(utcString);
   if (!ts) return utcString;
   return formatZeroPadding(new Date(ts));
-}
-
-/**
- * 规范分值，避免 JS 浮点精度尾巴（如 -55.599999999999994 -> -55.6）
- */
-function sanitizeScore(num) {
-  if (num === null || num === undefined || num === '') return 0;
-  const parsed = parseFloat(num);
-  if (isNaN(parsed)) return 0;
-  return Math.round((parsed + Number.EPSILON) * 100) / 100;
 }
 
 /**

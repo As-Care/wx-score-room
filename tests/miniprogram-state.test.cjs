@@ -2,13 +2,13 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { createRequire } = require('node:module');
-const { resolve } = require('node:path');
+const { resolve, dirname } = require('node:path');
 const { runInNewContext } = require('node:vm');
 
 // Load the real page and app definitions, with only the WeChat runtime mocked.
 function load(relativePath, globals) {
   const file = resolve(__dirname, '../packages/miniprogram', relativePath);
-  const source = readFileSync(file, 'utf8').replace(/^import \* as echarts .*$/m, '');
+  const source = readFileSync(file, 'utf8');
   runInNewContext(source, { require: createRequire(file), ...globals }, { filename: file });
 }
 
@@ -815,4 +815,47 @@ test('房间页与我的战友页共享持久化好友备注，修改和清空�
   assert.equal(restoredRow.nickname, '玩家_1232');
   assert.equal(restoredRow.remark, '');
   assert.equal(profileClient.page.data.historyRooms[0].owner_nickname, '玩家_1232');
+});
+
+test('小程序每个页面的 WXML 事件都有对应的 Page 方法', () => {
+  const base = resolve(__dirname, '../packages/miniprogram');
+  function readTemplate(file) {
+    return readFileSync(file, 'utf8').replace(/<include\s+src="([^"]+)"\s*\/>/g,
+      (_, name) => readTemplate(resolve(dirname(file), name)));
+  }
+  for (const path of JSON.parse(readFileSync(resolve(base, 'app.json'))).pages) {
+    const { page } = createClient(path.split('/')[1]);
+    const wxml = readTemplate(resolve(base, path + '.wxml'));
+    for (const [, name] of wxml.matchAll(/(?:bind|catch):?[\w-]+="([\w]+)"/g)) {
+      assert.equal(typeof page[name], 'function', path + ' ' + name);
+    }
+  }
+});
+
+test('战绩翻页只追加记录，保留首页的统计和好友排名', async () => {
+  const { app, page } = createClient('profile');
+  app.globalData.userInfo = user;
+  page.data.limit = 1;
+  const urls = [];
+  app.request = async ({ url }) => {
+    urls.push(url);
+    if (urls.length > 1) return { history: [{ id: 2, owner_id: 1, final_score: -4 }] };
+    return {
+      summary: { total: 2, wins: 1, losses: 1, total_score: 2 },
+      friends: [{ friend_id: 3, nickname: '好友', net_score: -2 }],
+      history: [{ id: 1, owner_id: 3, final_score: 6 }]
+    };
+  };
+  page.loadProfileData(true);
+  await new Promise(setImmediate);
+  const friends = page.data.friendsList;
+  assert.equal(friends.length, 2);
+  page.loadProfileData();
+  await new Promise(setImmediate);
+  assert.match(urls[1], /history_only=1/);
+  assert.equal(page.data.historyRooms.length, 2);
+  assert.equal(page.data.totalScore, 2);
+  assert.equal(page.data.totalGames, 2);
+  assert.equal(page.data.friendsList, friends);
+  assert.equal(page.data.hasOwnedRoom, true);
 });

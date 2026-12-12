@@ -1,0 +1,84 @@
+<!-- 对账流水账 -->
+<view class="glass-card tx-history-card">
+  <view class="bill-header-row justify-between align-center" style="margin-bottom: 16rpx;">
+    <text class="card-section-title">📜 记账流水对账单</text>
+    <!-- 账单筛选 Tab 切换 -->
+    <view class="bill-tabs flex-row">
+      <view class="bill-tab {{activeBillTab === 'total' ? 'active' : ''}}" bindtap="switchBillTab" data-tab="total">总账单</view>
+      <view class="bill-tab {{activeBillTab === 'personal' ? 'active' : ''}}" bindtap="switchBillTab" data-tab="personal">个人</view>
+      <view class="bill-tab {{activeBillTab === 'player' ? 'active' : ''}}" bindtap="switchBillTab" data-tab="player">按人筛选</view>
+    </view>
+  </view>
+
+  <!-- 按指定玩家筛选胶囊条 -->
+  <view class="player-filter-panel" wx:if="{{activeBillTab === 'player' && players.length > 0}}">
+    <scroll-view scroll-x="true" class="player-filter-scroll" enhanced show-scrollbar="{{false}}">
+      <view class="player-filter-row flex-row">
+        <view
+          class="player-filter-chip {{filterPlayerId === item.user_id ? 'active' : ''}}"
+          wx:for="{{players}}"
+          wx:key="user_id"
+          bindtap="onSelectFilterPlayer"
+          data-id="{{item.user_id}}"
+        >
+          {{item.nickname}}{{item.user_id === myUserId ? '(我)' : ''}}
+        </view>
+      </view>
+    </scroll-view>
+    <view class="player-filter-summary flex-row align-center justify-between" wx:if="{{filterPlayerSummary}}">
+      <text class="pfs-label">与【{{filterPlayerSummary.nickname}}】相关 · 有效 {{filterPlayerSummary.count}} 笔</text>
+      <text class="pfs-detail">收 +{{filterPlayerSummary.income}} · 出 -{{filterPlayerSummary.expense}}</text>
+    </view>
+  </view>
+
+  <view class="tx-list" style="margin-top: 12rpx;">
+    <view class="tx-item justify-between align-center {{item.is_undone === 1 ? 'undone-item' : ''}}" wx:for="{{displayTransactions}}" wx:key="id">
+      <!-- 撤销状态遮罩层 -->
+      <view class="tx-undone-mask flex-center" wx:if="{{item.is_undone === 1}}">
+        <text class="tx-undone-text">已撤销</text>
+      </view>
+
+      <!-- 局数标志 (R1, R2, R3...) -->
+      <view class="tx-round-tag flex-center">
+        <text class="tx-round-text">{{item.round_name}}</text>
+      </view>
+
+      <view class="tx-detail-box flex-column">
+        <view class="tx-flow align-center">
+          <text class="tx-user-name {{item.from_user_id === perspectiveUserId ? 'my-name' : ''}}">{{item.from_nickname}}</text>
+          <text class="tx-arrow">➔</text>
+          <text class="tx-user-name {{item.to_user_id === perspectiveUserId ? 'my-name' : ''}}">{{item.to_nickname}}</text>
+        </view>
+        <text class="tx-time">{{item.created_at}}</text>
+      </view>
+
+      <view class="tx-right-box">
+        <view class="tx-scores flex-column align-end">
+          <!-- 个人 / 按人筛选模式：以所选玩家视角展示支出- / 收入+ -->
+          <block wx:if="{{activeBillTab !== 'total'}}">
+            <text class="tx-amount {{item.from_user_id === perspectiveUserId ? 'tx-amount-expense' : 'tx-amount-income'}}">{{item.from_user_id === perspectiveUserId ? '-' : '+'}}{{item.amount}} 分</text>
+          </block>
+          <!-- 总账单模式：不带正负号 -->
+          <block wx:else>
+            <text class="tx-amount">{{item.amount}} 分</text>
+          </block>
+          <text class="tx-tea-detail" wx:if="{{item.tea_deducted > 0}}">(扣茶水 {{item.tea_deducted}})</text>
+        </view>
+        <!-- 撤销按钮 (仅在非撤销状态且房间未结算时展示：普通记分仅收分方本人可撤销，纯缴茶水仅缴纳人本人可撤销) -->
+        <view class="tx-undo-btn flex-center" catchtap="onUndoTap" data-tx="{{item}}" wx:if="{{item.is_undone !== 1 && roomInfo.status !== 1 && (item.to_user_id === myUserId || (item.to_user_id === 0 && item.from_user_id === myUserId))}}">
+          <van-icon name="revoke" size="14px" color="#ee0a24" />
+        </view>
+      </view>
+    </view>
+    <button
+      wx:if="{{billHasMore || billLoading || billLoadError}}"
+      class="tx-load-more"
+      bindtap="onLoadMoreBills"
+      disabled="{{billLoading}}"
+      loading="{{billLoading}}"
+    >{{billLoading ? '正在加载…' : (billLoadError ? '加载失败，点击重试' : '加载更早记录')}}</button>
+    <view class="tx-empty flex-center" wx:elif="{{displayTransactions.length === 0 && !isLoadingData}}">
+      <text>{{activeBillTab === 'player' ? '该玩家暂无相关记账记录' : '暂无记账记录，点击上方玩家头像开始吧~'}}</text>
+    </view>
+  </view>
+</view>

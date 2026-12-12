@@ -1,0 +1,115 @@
+/* 实时同步状态条 */
+.connection-status-bar {
+  display: inline-flex;
+  align-items: center;
+  margin: 0 0 0 20rpx;
+  padding: 0 10rpx;
+  height: 34rpx;
+}
+
+.status-indicator-dot {
+  width: 12rpx;
+  height: 12rpx;
+  border-radius: 50%;
+  margin-right: 12rpx;
+  flex-shrink: 0;
+}
+
+.status-indicator-dot.green {
+  background-color: #0b9b77;
+  box-shadow: 0 0 6rpx rgba(11, 155, 119, 0.4);
+}
+
+.status-indicator-dot.yellow {
+  background-color: #f4a261;
+  box-shadow: 0 0 6rpx rgba(244, 162, 97, 0.4);
+  animation: pulse-dot 1.5s infinite ease-in-out;
+}
+
+.status-indicator-dot.grey {
+  background-color: #b2c4c1;
+}
+
+.status-indicator-text {
+  font-size: 20rpx;
+  color: #809a96;
+  font-weight: 500;
+  line-height: 1;
+}
+
+@keyframes pulse-dot {
+  0% { opacity: 0.6; }
+  50% { opacity: 1; }
+  100% { opacity: 0.6; }
+}
+
+/* 账单局数标签 */
+.tx-round-tag {
+  width: 68rpx;
+  height: 38rpx;
+  background: rgba(11, 155, 119, 0.08);
+  border-radius: 8rpx;
+  margin-right: 20rpx;
+  flex-shrink: 0;
+}
+
+.tx-round-text {
+  font-size: 22rpx;
+  font-weight: bold;
+  color: #0b9b77;
+}
+
+.tx-detail-box {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 房主小标识 */
+.owner-badge {
+  position: absolute;
+  top: -12rpx;
+  left: 50%;
+  transform: translateX(-50%);
+  background: linear-gradient(135deg, #fff3c4 0%, #fde047 100%);
+  color: #713f12;
+  font-size: 16rpx;
+  font-weight: bold;
+  padding: 2rpx 10rpx;
+  border-radius: 8rpx;
+  z-index: 10;
+  box-shadow: 0 2rpx 6rpx rgba(234, 179, 8, 0.25);
+  white-space: nowrap;
+}
+
+/* 记分弹窗茶水实时预览提示 */
+.tea-preview-banner {
+  margin-top: 16rpx;
+  padding: 14rpx 22rpx;
+  border-radius: 12rpx;
+  background: rgba(11, 155, 119, 0.07);
+  border: 1px solid rgba(11, 155, 119, 0.16);
+}
+
+.tea-preview-text {
+  font-size: 22rpx;
+  color: #0b9b77;
+  font-weight: 600;
+}
+
+/* 结算单一键复制文本账单按钮 */
+.copy-bill-btn {
+  width: 100%;
+  margin-top: 22rpx;
+  padding: 16rpx 24rpx;
+  border-radius: 16rpx;
+  background: rgba(11, 155, 119, 0.08);
+  border: 1px solid rgba(11, 155, 119, 0.2);
+  color: #0b9b77;
+  font-size: 24rpx;
+  font-weight: 600;
+  box-sizing: border-box;
+}
+
+.copy-bill-btn:active {
+  background: rgba(11, 155, 119, 0.15);
+}

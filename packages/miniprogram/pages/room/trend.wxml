@@ -1,0 +1,12 @@
+<!-- 局势走势图 (仅在已结束的房间展示) -->
+<view class="glass-card trend-chart-card {{isTrendExpanded ? 'expanded' : ''}}" wx:if="{{roomStatus === 1}}">
+  <view class="trend-chart-header" bindtap="toggleTrendChart">
+    <text class="card-section-title">📈 局势走势图{{trendLoading ? ' · 加载中…' : ''}}</text>
+    <van-icon name="{{isTrendExpanded ? 'arrow-up' : 'arrow-down'}}" color="#809a96" size="14px" class="toggle-icon {{isTrendExpanded ? 'rotate' : ''}}" />
+  </view>
+  <view class="trend-chart-body-wrapper">
+    <view class="canvas-container {{theme === 'dark' ? 'canvas-container-dark' : ''}}" style="position: relative; width: 100%; height: 520rpx; border-radius: 24rpx; box-sizing: border-box; overflow: hidden; padding: 10rpx;">
+      <ec-canvas wx:if="{{trendMounted}}" id="trendChartDom" canvas-id="trendChartCanvas" ec="{{ ec }}"></ec-canvas>
+    </view>
+  </view>
+</view>

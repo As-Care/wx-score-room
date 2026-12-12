@@ -1,5 +1,6 @@
 import WxCanvas from './wx-canvas';
-import * as echarts from './echarts';
+
+let echarts;
 
 let ctx;
 
@@ -50,21 +51,6 @@ Component({
   },
 
   ready: function () {
-    // Disable prograssive because drawImage doesn't support DOM as parameter
-    // See https://developers.weixin.qq.com/miniprogram/dev/api/canvas/CanvasContext.drawImage.html
-    echarts.registerPreprocessor(option => {
-      if (option && option.series) {
-        if (option.series.length > 0) {
-          option.series.forEach(series => {
-            series.progressive = 0;
-          });
-        }
-        else if (typeof option.series === 'object') {
-          option.series.progressive = 0;
-        }
-      }
-    });
-
     if (!this.data.ec) {
       console.warn('组件需绑定 ec 变量，例：<ec-canvas id="mychart-dom-bar" '
         + 'canvas-id="mychart-bar" ec="{{ ec }}"></ec-canvas>');
@@ -78,6 +64,15 @@ Component({
 
   methods: {
     init: function (callback) {
+      // 仅首次绘制时载入图表库。小程序画布不能用 DOM 做渐进绘制。
+      if (!echarts) {
+        echarts = require('./echarts');
+        echarts.registerPreprocessor(option => {
+          if (!option || !option.series) return;
+          const series = Array.isArray(option.series) ? option.series : [option.series];
+          series.forEach(item => { item.progressive = 0; });
+        });
+      }
       const version = wx.getSystemInfoSync().SDKVersion
 
       const canUseNewCanvas = compareVersion(version, '2.9.0') >= 0;
@@ -123,6 +118,10 @@ Component({
       const canvasDpr = 1
       var query = wx.createSelectorQuery().in(this);
       query.select('.ec-canvas').boundingClientRect(res => {
+        if (!res) {
+          if (typeof callback === 'function') callback(null);
+          return;
+        }
         if (typeof callback === 'function') {
           this.chart = callback(canvas, res.width, res.height, canvasDpr);
         }
@@ -147,6 +146,10 @@ Component({
         .select('.ec-canvas')
         .fields({ node: true, size: true })
         .exec(res => {
+          if (!res[0] || !res[0].node) {
+            if (typeof callback === 'function') callback(null);
+            return;
+          }
           const canvasNode = res[0].node
           this.canvasNode = canvasNode
 
@@ -198,7 +201,11 @@ Component({
           .select('.ec-canvas')
           .fields({ node: true, size: true })
           .exec(res => {
-            const canvasNode = res[0].node
+            if (!res[0] || !res[0].node) {
+            if (typeof callback === 'function') callback(null);
+            return;
+          }
+          const canvasNode = res[0].node
             opt.canvas = canvasNode
             wx.canvasToTempFilePath(opt)
           })

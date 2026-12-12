@@ -37,6 +37,10 @@ export default class WxCanvas {
     // noop
   }
 
+  removeEventListener() {
+    // 触摸事件由小程序在 WXML 上绑定，和 addEventListener 一样无需操作。
+  }
+
   attachEvent() {
     // noop
   }

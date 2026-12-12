@@ -1,0 +1,38 @@
+<!-- 弹窗 8：设置好友备注弹窗 -->
+<van-popup
+  show="{{ showRemarkModal }}"
+  round
+  position="bottom"
+  bind:close="onCloseRemarkPopup"
+  custom-style="padding-bottom: {{keyboardHeight > 0 ? keyboardHeight + 'px' : '40rpx'}}; border-radius: 40rpx 40rpx 0 0; transition: padding-bottom 0.12s ease-out;"
+>
+  <view class="guest-popup-content flex-column {{theme === 'dark' ? 'theme-dark' : ''}}" style="padding: 40rpx;">
+    <text class="popup-title" style="margin-bottom: 10rpx;">🏷️ 设置好友备注</text>
+    <text class="guest-popup-desc">微信原昵称：{{remarkTarget.raw_nickname || remarkTarget.nickname}}。下次同局自动显示备注。复制或分享结算单时会带上备注。</text>
+
+    <van-field
+      label="好友备注"
+      placeholder="输入备注名，留空可清除"
+      value="{{inputRemarkValue}}"
+      maxlength="{{32}}"
+      bind:change="onRemarkInput"
+      input-align="right"
+      adjust-position="{{false}}"
+      bind:focus="onInputFocus"
+      bind:blur="onInputBlur"
+    />
+
+    <view class="remark-clear-row flex-row justify-end" wx:if="{{inputRemarkValue}}">
+      <text class="remark-clear-link" bindtap="onClearRemarkInput">清空备注（恢复显示原昵称）</text>
+    </view>
+
+    <view class="popup-actions flex-row justify-between" style="margin-top: 32rpx; width: 100%;">
+      <view style="width: 48%;">
+        <van-button custom-class="btn-outline" block bindtap="onCloseRemarkPopup">取消</van-button>
+      </view>
+      <view style="width: 48%;">
+        <van-button custom-class="btn-green" block bindtap="submitFriendRemark">保存备注</van-button>
+      </view>
+    </view>
+  </view>
+</van-popup>
