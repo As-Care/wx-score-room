@@ -1,9 +1,12 @@
 # Dependency directories
 node_modules/
 jspm_packages/
+# 后台由 Cloudflare Pages 在 Linux 上安装平台依赖
+/packages/admin/package-lock.json
 
 # Wrangler local files & builds
 .dev.vars
+.wrangler/
 dist/
 build/
 
