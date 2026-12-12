@@ -13,8 +13,4 @@ export function formatTime(timeStr) {
   }
 }
 
-export function formatScore(val) {
-  const num = parseFloat(val);
-  if (!Number.isFinite(num)) return 0;
-  return Math.round((num + Number.EPSILON) * 100) / 100;
-}
+export { roundScore as formatScore } from '../../../miniprogram/shared/score.js';

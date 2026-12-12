@@ -60,7 +60,7 @@
       </a-col>
     </a-row>
 
-    <!-- 7-Day Activity Trend (ECharts) + Quick Actions -->
+    <!-- 7-Day Activity Trend + Quick Actions -->
     <div class="dashboard-lower">
       <div class="trend-section glass-panel">
         <div class="trend-header">
@@ -71,7 +71,7 @@
         </div>
 
         <a-spin :loading="loading" class="chart-spin">
-          <div ref="chartRef" class="echarts-container"></div>
+          <ActivityChart :days="stats.recent_trend" />
         </a-spin>
       </div>
 
@@ -102,23 +102,23 @@
 </template>
 
 <script setup>
-import { nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
-import { Message } from '@arco-design/web-vue';
-import * as echarts from 'echarts/core';
-import { BarChart, LineChart } from 'echarts/charts';
-import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components';
-import { CanvasRenderer } from 'echarts/renderers';
+import { onMounted, reactive, ref } from 'vue';
+import {
+  Button as AButton,
+  Col as ACol,
+  Row as ARow,
+  Spin as ASpin,
+  Message
+} from '@arco-design/web-vue';
+import { IconDice, IconHistory, IconHome, IconRefresh, IconSettings, IconUserGroup } from '@arco-design/web-vue/es/icon';
+import '@arco-design/web-vue/es/button/style/css.js';
+import '@arco-design/web-vue/es/grid/style/css.js';
+import '@arco-design/web-vue/es/spin/style/css.js';
+import ActivityChart from '../components/ActivityChart.vue';
 import { apiRequest } from '../utils/request';
 import { formatScore } from '../utils/format';
 
-echarts.use([BarChart, LineChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer]);
-
 const loading = ref(false);
-const chartRef = ref(null);
-let chartInstance = null;
-let resizeObserver = null;
-let themeObserver = null;
-
 const stats = reactive({
   total_users: 0,
   active_rooms: 0,
@@ -129,183 +129,6 @@ const stats = reactive({
   total_tea_money: 0,
   recent_trend: []
 });
-
-const getThemePalette = () => {
-  const isDark = document.body.getAttribute('arco-theme') === 'dark';
-  return {
-    textColor: isDark ? '#a0aec0' : '#64748b',
-    axisLineColor: isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(15, 23, 42, 0.08)',
-    splitLineColor: isDark ? 'rgba(255, 255, 255, 0.07)' : 'rgba(15, 23, 42, 0.06)',
-    tooltipBg: isDark ? 'rgba(24, 24, 28, 0.94)' : 'rgba(255, 255, 255, 0.96)',
-    tooltipBorder: isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(11, 155, 119, 0.18)',
-    tooltipText: isDark ? '#f1f5f9' : '#1e293b'
-  };
-};
-
-const buildChartOption = () => {
-  const palette = getThemePalette();
-  const trend = stats.recent_trend || [];
-  const labels = trend.map((i) => i.label);
-  const fullDays = trend.map((i) => i.day);
-  const roomsData = trend.map((i) => i.rooms || 0);
-  const txData = trend.map((i) => i.transactions || 0);
-
-  return {
-    animationDuration: 500,
-    tooltip: {
-      trigger: 'axis',
-      axisPointer: {
-        type: 'shadow',
-        shadowStyle: {
-          color: 'rgba(11, 155, 119, 0.06)'
-        }
-      },
-      backgroundColor: palette.tooltipBg,
-      borderColor: palette.tooltipBorder,
-      borderWidth: 1,
-      padding: [10, 14],
-      textStyle: {
-        color: palette.tooltipText,
-        fontSize: 13
-      },
-      formatter: (params) => {
-        if (!Array.isArray(params) || params.length === 0) return '';
-        const idx = params[0].dataIndex;
-        const dayTitle = fullDays[idx] || params[0].axisValue;
-        const lines = params.map((p) => {
-          const unit = p.seriesName === '新建房间' ? '个' : '笔';
-          return `<div style="display:flex;align-items:center;justify-content:space-between;gap:18px;margin-top:4px;">
-            <span>${p.marker}${p.seriesName}</span>
-            <strong style="font-family:Outfit,monospace;">${p.value} ${unit}</strong>
-          </div>`;
-        });
-        return `<div style="font-weight:700;margin-bottom:4px;">${dayTitle}</div>${lines.join('')}`;
-      }
-    },
-    legend: {
-      top: 0,
-      left: 'center',
-      icon: 'roundRect',
-      itemWidth: 12,
-      itemHeight: 8,
-      itemGap: 20,
-      textStyle: {
-        color: palette.textColor,
-        fontSize: 12
-      }
-    },
-    grid: {
-      left: 16,
-      right: 16,
-      top: 40,
-      bottom: 8,
-      containLabel: true
-    },
-    xAxis: {
-      type: 'category',
-      data: labels,
-      axisLine: {
-        lineStyle: { color: palette.axisLineColor }
-      },
-      axisTick: { show: false },
-      axisLabel: {
-        color: palette.textColor,
-        fontSize: 12,
-        fontFamily: 'Outfit, monospace',
-        margin: 12
-      }
-    },
-    yAxis: [
-      {
-        type: 'value',
-        name: '房间数',
-        min: 0,
-        minInterval: 1,
-        max: (v) => Math.max(v.max, 5),
-        nameTextStyle: {
-          color: palette.textColor,
-          fontSize: 11,
-          padding: [0, 0, 4, 0]
-        },
-        axisLabel: {
-          color: palette.textColor,
-          fontSize: 11
-        },
-        splitLine: {
-          lineStyle: {
-            color: palette.splitLineColor,
-            type: 'dashed'
-          }
-        }
-      },
-      {
-        type: 'value',
-        name: '记账笔数',
-        min: 0,
-        minInterval: 1,
-        max: (v) => Math.max(v.max, 5),
-        nameTextStyle: {
-          color: palette.textColor,
-          fontSize: 11,
-          padding: [0, 0, 4, 0]
-        },
-        axisLabel: {
-          color: palette.textColor,
-          fontSize: 11
-        },
-        splitLine: { show: false }
-      }
-    ],
-    series: [
-      {
-        name: '新建房间',
-        type: 'bar',
-        yAxisIndex: 0,
-        barMaxWidth: 32,
-        data: roomsData,
-        itemStyle: {
-          borderRadius: [8, 8, 2, 2],
-          color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-            { offset: 0, color: '#06d6a0' },
-            { offset: 1, color: '#0b9b77' }
-          ])
-        }
-      },
-      {
-        name: '记账笔数',
-        type: 'line',
-        yAxisIndex: 1,
-        smooth: true,
-        symbol: 'circle',
-        symbolSize: 8,
-        data: txData,
-        lineStyle: {
-          width: 3,
-          color: '#0096c7'
-        },
-        itemStyle: {
-          color: '#0096c7',
-          borderWidth: 2,
-          borderColor: '#ffffff'
-        },
-        areaStyle: {
-          color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-            { offset: 0, color: 'rgba(0, 150, 199, 0.24)' },
-            { offset: 1, color: 'rgba(0, 150, 199, 0.01)' }
-          ])
-        }
-      }
-    ]
-  };
-};
-
-const renderChart = () => {
-  if (!chartRef.value) return;
-  if (!chartInstance) {
-    chartInstance = echarts.init(chartRef.value);
-  }
-  chartInstance.setOption(buildChartOption(), true);
-};
 
 const fetchStats = async () => {
   loading.value = true;
@@ -321,8 +144,6 @@ const fetchStats = async () => {
       total_tea_money: data.total_tea_money || 0,
       recent_trend: Array.isArray(data.recent_trend) ? data.recent_trend : []
     });
-    await nextTick();
-    renderChart();
   } catch (err) {
     Message.error(err.message || '获取大盘统计失败');
   } finally {
@@ -330,39 +151,7 @@ const fetchStats = async () => {
   }
 };
 
-onMounted(() => {
-  fetchStats();
-
-  if (chartRef.value && typeof ResizeObserver !== 'undefined') {
-    resizeObserver = new ResizeObserver(() => {
-      if (chartInstance) chartInstance.resize();
-    });
-    resizeObserver.observe(chartRef.value);
-  }
-
-  themeObserver = new MutationObserver(() => {
-    if (chartInstance) renderChart();
-  });
-  themeObserver.observe(document.body, {
-    attributes: true,
-    attributeFilter: ['arco-theme']
-  });
-});
-
-onBeforeUnmount(() => {
-  if (resizeObserver) {
-    resizeObserver.disconnect();
-    resizeObserver = null;
-  }
-  if (themeObserver) {
-    themeObserver.disconnect();
-    themeObserver = null;
-  }
-  if (chartInstance) {
-    chartInstance.dispose();
-    chartInstance = null;
-  }
-});
+onMounted(fetchStats);
 </script>
 
 <style scoped>
@@ -532,12 +321,6 @@ body[arco-theme='dark'] .trend-subtitle {
   width: 100%;
   height: 100%;
   display: flex;
-}
-
-.echarts-container {
-  width: 100%;
-  height: 100%;
-  min-height: 220px;
 }
 
 .welcome-section {

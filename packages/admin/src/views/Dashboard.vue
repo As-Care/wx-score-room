@@ -61,7 +61,24 @@
 <script setup>
 import { computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { Message } from '@arco-design/web-vue';
+import {
+  Button as AButton,
+  Divider as ADivider,
+  Layout as ALayout,
+  LayoutContent as ALayoutContent,
+  LayoutHeader as ALayoutHeader,
+  LayoutSider as ALayoutSider,
+  Menu as AMenu,
+  MenuItem as AMenuItem,
+  Popconfirm as APopconfirm,
+  Message
+} from '@arco-design/web-vue';
+import { IconDashboard, IconExport, IconHome, IconSettings, IconUserGroup } from '@arco-design/web-vue/es/icon';
+import '@arco-design/web-vue/es/button/style/css.js';
+import '@arco-design/web-vue/es/divider/style/css.js';
+import '@arco-design/web-vue/es/layout/style/css.js';
+import '@arco-design/web-vue/es/menu/style/css.js';
+import '@arco-design/web-vue/es/popconfirm/style/css.js';
 import ThemeSwitch from '../components/ThemeSwitch.vue';
 
 const route = useRoute();

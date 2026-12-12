@@ -188,7 +188,35 @@
 <script setup>
 import { onMounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { Message } from '@arco-design/web-vue';
+import {
+  Avatar as AAvatar,
+  Button as AButton,
+  Input as AInput,
+  Modal as AModal,
+  Pagination as APagination,
+  Popconfirm as APopconfirm,
+  Space as ASpace,
+  Spin as ASpin,
+  Switch as ASwitch,
+  Table as ATable,
+  TableColumn as ATableColumn,
+  Tag as ATag,
+  Tooltip as ATooltip,
+  Message
+} from '@arco-design/web-vue';
+import { IconDelete, IconHistory, IconSearch, IconUser } from '@arco-design/web-vue/es/icon';
+import '@arco-design/web-vue/es/avatar/style/css.js';
+import '@arco-design/web-vue/es/button/style/css.js';
+import '@arco-design/web-vue/es/input/style/css.js';
+import '@arco-design/web-vue/es/modal/style/css.js';
+import '@arco-design/web-vue/es/pagination/style/css.js';
+import '@arco-design/web-vue/es/popconfirm/style/css.js';
+import '@arco-design/web-vue/es/space/style/css.js';
+import '@arco-design/web-vue/es/spin/style/css.js';
+import '@arco-design/web-vue/es/switch/style/css.js';
+import '@arco-design/web-vue/es/table/style/css.js';
+import '@arco-design/web-vue/es/tag/style/css.js';
+import '@arco-design/web-vue/es/tooltip/style/css.js';
 import { apiRequest } from '../utils/request';
 import { formatScore, formatTime } from '../utils/format';
 

@@ -363,7 +363,38 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { Message, Modal } from '@arco-design/web-vue';
+import {
+  Badge as ABadge,
+  Button as AButton,
+  Drawer as ADrawer,
+  Empty as AEmpty,
+  Input as AInput,
+  Option as AOption,
+  Pagination as APagination,
+  Popconfirm as APopconfirm,
+  Select as ASelect,
+  Spin as ASpin,
+  Table as ATable,
+  TableColumn as ATableColumn,
+  Tag as ATag,
+  Tooltip as ATooltip,
+  Message,
+  Modal
+} from '@arco-design/web-vue';
+import { IconCheckCircle, IconDelete, IconDownload, IconList, IconSearch } from '@arco-design/web-vue/es/icon';
+import '@arco-design/web-vue/es/badge/style/css.js';
+import '@arco-design/web-vue/es/button/style/css.js';
+import '@arco-design/web-vue/es/drawer/style/css.js';
+import '@arco-design/web-vue/es/empty/style/css.js';
+import '@arco-design/web-vue/es/input/style/css.js';
+import '@arco-design/web-vue/es/modal/style/css.js';
+import '@arco-design/web-vue/es/pagination/style/css.js';
+import '@arco-design/web-vue/es/popconfirm/style/css.js';
+import '@arco-design/web-vue/es/select/style/css.js';
+import '@arco-design/web-vue/es/spin/style/css.js';
+import '@arco-design/web-vue/es/table/style/css.js';
+import '@arco-design/web-vue/es/tag/style/css.js';
+import '@arco-design/web-vue/es/tooltip/style/css.js';
 import { apiRequest } from '../utils/request';
 import { formatScore, formatTime } from '../utils/format';
 import { calculateSettleSchemes } from '../utils/settle';

@@ -101,7 +101,23 @@
 
 <script setup>
 import { onMounted, reactive, ref } from 'vue';
-import { Message } from '@arco-design/web-vue';
+import {
+  Button as AButton,
+  Form as AForm,
+  FormItem as AFormItem,
+  InputNumber as AInputNumber,
+  Spin as ASpin,
+  Switch as ASwitch,
+  Textarea as ATextarea,
+  Message
+} from '@arco-design/web-vue';
+import { IconSave } from '@arco-design/web-vue/es/icon';
+import '@arco-design/web-vue/es/button/style/css.js';
+import '@arco-design/web-vue/es/form/style/css.js';
+import '@arco-design/web-vue/es/input-number/style/css.js';
+import '@arco-design/web-vue/es/spin/style/css.js';
+import '@arco-design/web-vue/es/switch/style/css.js';
+import '@arco-design/web-vue/es/textarea/style/css.js';
 import { apiRequest } from '../utils/request';
 
 const loading = ref(false);
