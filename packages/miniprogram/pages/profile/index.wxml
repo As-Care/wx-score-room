@@ -338,7 +338,7 @@
   >
     <view class="remark-popup-content flex-column {{theme === 'dark' ? 'theme-dark' : ''}}">
       <text class="remark-popup-title">🏷️ 设置好友备注</text>
-      <text class="remark-popup-desc">微信原昵称：{{remarkTarget.raw_nickname}}。备注仅对你本人可见，下次同局自动展示。</text>
+      <text class="remark-popup-desc">微信原昵称：{{remarkTarget.raw_nickname}}。下次同局自动显示备注。复制或分享结算单时会带上备注。</text>
 
       <van-field
         label="好友备注"

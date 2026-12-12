@@ -153,6 +153,50 @@ async function request(path, data, actor = 1) {
   return res.json();
 }
 
+test('建房和房主入房一起提交，成员写入失败时不会残留空房或占用名额', async () => {
+  const owned = () => db.prepare('SELECT id FROM rooms WHERE owner_id = 3 AND status = 0').raw();
+  assert.deepEqual(await owned(), []);
+  await db.prepare(`CREATE TRIGGER fail_owner_join BEFORE INSERT ON room_users
+    WHEN NEW.user_id = 3 BEGIN SELECT RAISE(ABORT, 'test rollback'); END`).run();
+  try {
+    assert.equal((await request('create', {}, 3)).code, 500);
+    assert.deepEqual(await owned(), []);
+  } finally {
+    await db.prepare('DROP TRIGGER fail_owner_join').run();
+  }
+  const { code, data } = await request('create', {}, 3);
+  assert.equal(code, 0);
+  assert.equal(data.owner_id, 3);
+  assert.match(data.room_code, /^[A-Z0-9]{6}$/);
+  assert.deepEqual(await owned(), [[data.id]]);
+  assert.deepEqual(await db.prepare('SELECT user_id, score FROM room_users WHERE room_id = ?').bind(data.id).raw(), [[3, 0]]);
+  assert.equal((await request('create', {}, 3)).data.room_id, data.id);
+});
+
+test('百分比扣茶水按 0.01 分四舍五入，保留两位比例精度并受剩余额度限制', async () => {
+  const cases = [
+    // 记分、比例、茶水上限、应扣茶水、实得
+    [82.1, 5, 10, 4.11, 77.99],
+    [41.05, 10, 10, 4.11, 36.94],
+    [0.3, 5, 10, 0.02, 0.28],
+    [100, 12.34, 20, 12.34, 87.66],
+    [0.04, 12.49, 10, 0, 0.04],
+    [0.04, 12.5, 10, 0.01, 0.03],
+    [82.1, 5, 0.02, 0.02, 82.08]
+  ];
+  for (const [index, [amount, rate, cap, tea, received]] of cases.entries()) {
+    const roomId = 300 + index;
+    await room(roomId, [1, 2]);
+    assert.equal((await request('set-tea', {
+      room_id: roomId, tea_mode: 1, tea_money_per_tx: rate, total_tea_money: cap
+    })).code, 0);
+    assert.equal((await request('score', {
+      room_id: roomId, to_user_id: 2, amount, deduct_tea: true, request_id: randomUUID()
+    })).code, 0);
+    assert.deepEqual(await scoreState(roomId), { version: 3, tea, count: 1, scores: [-amount, received] });
+  }
+});
+
 test('两笔同时记分只收一次剩余茶水，结算之后不能再写账', async () => {
   await room(10, [1, 2, 3]);
   const responses = await Promise.all([1, 2].map(actor => request('score', {

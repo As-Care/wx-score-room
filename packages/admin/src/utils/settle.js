@@ -21,9 +21,9 @@ export function calculateSettleSchemes(players, accumulatedTeaMoney, selectedTea
     }
 
     if (scoreInt < 0) {
-      debtors.push({ name: p.nickname, amount: -scoreInt });
+      debtors.push({ userId: p.user_id, name: p.nickname, amount: -scoreInt });
     } else if (scoreInt > 0) {
-      creditors.push({ name: p.nickname, amount: scoreInt });
+      creditors.push({ userId: p.user_id, name: p.nickname, amount: scoreInt });
     }
   });
 
@@ -31,8 +31,10 @@ export function calculateSettleSchemes(players, accumulatedTeaMoney, selectedTea
     creditors.push({ isTeaVault: true, amount: teaMoneyInt });
   }
 
-  debtors.sort((a, b) => b.amount - a.amount);
-  creditors.sort((a, b) => b.amount - a.amount);
+  // 各端玩家展示顺序不同。同分按用户 ID 排，茶水金库排在同分玩家之后。
+  const byAmountThenId = (a, b) => b.amount - a.amount || (a.userId ?? Infinity) - (b.userId ?? Infinity);
+  debtors.sort(byAmountThenId);
+  creditors.sort(byAmountThenId);
 
   const paths = [];
   let dIdx = 0;

@@ -239,23 +239,15 @@ roomRoutes.post('/api/room/create', async (c) => {
       return jsonErr(500, '生成房间号失败，请稍后重试');
     }
 
-    const createResult = await c.env.DB
-      .prepare('INSERT INTO rooms (room_code, owner_id, version, status) VALUES (?, ?, 1, 0)')
-      .bind(roomCode, user.id)
-      .run();
+    // 同一事务内紧接建房写入房主，任一步失败都不占用活跃房间名额。
+    const [created] = await c.env.DB.batch<RoomRow>([
+      c.env.DB.prepare('INSERT INTO rooms (room_code, owner_id, version, status) VALUES (?, ?, 1, 0) RETURNING *')
+        .bind(roomCode, user.id),
+      c.env.DB.prepare('INSERT INTO room_users (room_id, user_id, score) VALUES (last_insert_rowid(), ?, 0)')
+        .bind(user.id)
+    ]);
 
-    const roomId = createResult.meta.last_row_id;
-    await c.env.DB
-      .prepare('INSERT INTO room_users (room_id, user_id, score) VALUES (?, ?, 0)')
-      .bind(roomId, user.id)
-      .run();
-
-    const room = await c.env.DB
-      .prepare('SELECT * FROM rooms WHERE id = ?')
-      .bind(roomId)
-      .first<RoomRow>();
-
-    return jsonOk(room);
+    return jsonOk(created.results[0]);
   } catch (err) {
     return handleRouteError(err, '创建房间失败');
   }

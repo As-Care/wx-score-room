@@ -608,6 +608,83 @@ test('WebSocket 打开时按本地版本补回已错过的最终结算', async (
   assert.equal(page.socketTask, null);
 });
 
+test('同分时四个玩家和后台的结算顺序一致，自己的房间卡片仍在首位', async () => {
+  const admin = await import('../packages/admin/src/utils/settle.js');
+  const players = [
+    { user_id: 12, nickname: '丁', score: 10 },
+    { user_id: 11, nickname: '乙', score: -10 },
+    { user_id: 3, nickname: '丙', score: 10 },
+    { user_id: 2, nickname: '甲', score: -10 }
+  ];
+  const paths = [{ from: '甲', to: '丙', amount: 10 }, { from: '乙', to: '丁', amount: 10 }];
+  for (const viewer of players) {
+    const { app, page } = createClient('room');
+    app.globalData.userInfo = { id: viewer.user_id };
+    page.applyRoomData({ ...snapshot(1, 0, 1), players });
+    assert.equal(page.data.players[0].user_id, viewer.user_id);
+    assert.deepEqual(Array.from(page.data.sortedPlayers, p => p.user_id), [3, 12, 2, 11]);
+    assert.equal(page.data.mvpPlayer.user_id, 3);
+    assert.deepEqual(page.data.settleSchemes, paths);
+    assert.deepEqual(admin.calculateSettleSchemes(page.data.players, 0), paths);
+    assert.match(page.onShareAppMessage().title, /【丙】/);
+  }
+  // 指定代收人后才形成的同分也按 ID 排序。
+  const withTea = players.map(p => p.user_id === 3 ? { ...p, score: 8 } : p);
+  const mini = require('../packages/miniprogram/utils/settle');
+  for (const { calculateSettleSchemes } of [mini, admin]) {
+    assert.deepEqual(calculateSettleSchemes(withTea, 2, 3), paths);
+  }
+});
+
+test('复制和分享结算单使用昵称（备注），同备注也能区分，清空后恢复原昵称', () => {
+  let text;
+  const { app, page } = createClient('room', { setClipboardData({ data }) { text = data; } });
+  app.globalData.userInfo = { id: 1 };
+  const state = snapshot(1, 0, 1);
+  state.room.accumulated_tea_money = 2;
+  state.players = [
+    { user_id: 1, nickname: '甲', score: 0 },
+    { user_id: 2, nickname: '乙', score: -10 },
+    { user_id: 3, nickname: '丙', score: 8 }
+  ];
+  page.applyRoomData(state);
+  page.onSelectTeaRecipient({ currentTarget: { dataset: { id: 3 } } });
+  app.setFriendRemarks({ 2: '老友', 3: '老友' });
+  page._refreshRemarkDisplays();
+  page.copySettleBillText();
+  assert.match(text, /大赢家：丙（老友）/);
+  assert.match(text, /1\. 丙（老友）：\+8 分/);
+  assert.match(text, /2\. 甲：0 分/);
+  assert.match(text, /由 丙（老友） 代收/);
+  assert.match(text, /乙（老友） ➔ 丙（老友）：10 分/);
+  assert.match(page.onShareAppMessage().title, /【丙（老友）】/);
+  assert.equal(page.data.mvpPlayer.nickname, '老友');
+  assert.equal(page.data.hasSettleRemarks, true);
+  app.setFriendRemarks({});
+  page._refreshRemarkDisplays();
+  page.copySettleBillText();
+  assert.equal(page.data.hasSettleRemarks, false);
+  assert.doesNotMatch(text, /老友|（）/);
+  assert.match(text, /乙 ➔ 丙：10 分/);
+});
+
+test('百分比茶水按最小分值四舍五入，记分弹窗跟随剩余额度更新', () => {
+  const { page } = createClient('room');
+  const state = snapshot(1, 0);
+  Object.assign(state.room, { tea_mode: 1, tea_money_per_tx: 5, accumulated_tea_money: 0 });
+  page.applyRoomData(state);
+  page.setData({ showScoreModal: true });
+  page.onScoreValueChange({ detail: '82.10' });
+  assert.equal(page.data.previewTeaDeducted, 4.11);
+  assert.equal(page.data.previewActualReceive, 77.99);
+  page.applyRoomData({ ...state, room: { ...state.room, version: 2, accumulated_tea_money: 9.98 } });
+  assert.equal(page.data.previewTeaDeducted, 0.02);
+  assert.equal(page.data.previewActualReceive, 82.08);
+  page.onTeaSwitchChange({ detail: false });
+  assert.equal(page.data.previewTeaDeducted, 0);
+  assert.equal(page.data.previewActualReceive, 82.1);
+});
+
 test('小程序与后台都保留同名收分人，同时隐藏系统茶水金库的路径', async () => {
   const mini = require('../packages/miniprogram/utils/settle');
   const admin = await import('../packages/admin/src/utils/settle.js');

@@ -1,13 +1,14 @@
 // 同一批次先算分并更新玩家，再写流水。两步看到的房间状态、茶水余额和请求编号相同。
+// 与小程序预览一致：分值按 0.01 分、比例按 0.01% 计算，扣除额四舍五入后再换回分值。
 const scoreEntry = `
-  WITH input(room_id, actor, payer, recipient, requested, deduct_tea, request_id) AS (VALUES (?, ?, ?, ?, ?, ?, ?)),
+  WITH input(room_id, actor, payer, recipient, requested_cents, deduct_tea, request_id) AS (VALUES (?, ?, ?, ?, ?, ?, ?)),
   priced AS (
-    SELECT i.*, ROUND(MIN(i.requested,
-             MAX(0, ROUND(COALESCE(r.total_tea_money, 0) - COALESCE(r.accumulated_tea_money, 0), 2)),
-             CASE WHEN i.recipient = 0 THEN i.requested
+    SELECT i.*, MIN(i.requested_cents,
+             MAX(0, ROUND(COALESCE(r.total_tea_money, 0) * 100) - ROUND(COALESCE(r.accumulated_tea_money, 0) * 100)),
+             CASE WHEN i.recipient = 0 THEN i.requested_cents
                   WHEN i.deduct_tea = 0 THEN 0
-                  WHEN r.tea_mode = 1 THEN i.requested * COALESCE(r.tea_money_per_tx, 0) / 100
-                  ELSE COALESCE(r.tea_money_per_tx, 0) END), 2) AS tea_deducted
+                  WHEN r.tea_mode = 1 THEN ROUND(i.requested_cents * ROUND(COALESCE(r.tea_money_per_tx, 0) * 100) / 10000.0)
+                  ELSE ROUND(COALESCE(r.tea_money_per_tx, 0) * 100) END) AS tea_cents
     FROM input i JOIN rooms r ON r.id = i.room_id
     JOIN room_users ru ON ru.room_id = r.id AND ru.user_id = i.payer
     JOIN users u ON u.id = ru.user_id
@@ -22,8 +23,9 @@ const scoreEntry = `
       ))
   ), entry AS (
     SELECT room_id, actor, payer, recipient, request_id,
-           CASE WHEN recipient = 0 THEN tea_deducted ELSE requested END AS amount, tea_deducted
-    FROM priced WHERE recipient <> 0 OR tea_deducted > 0
+           (CASE WHEN recipient = 0 THEN tea_cents ELSE requested_cents END) / 100.0 AS amount,
+           tea_cents / 100.0 AS tea_deducted
+    FROM priced WHERE recipient <> 0 OR tea_cents > 0
   )`;
 
 const undoEntry = `
@@ -52,7 +54,7 @@ export async function recordScore(
   // 纯茶水的实际扣款可能小于申请金额，重试必须比对原始记分内容。
   const payload = requestId === null ? null : JSON.stringify([payer, recipient, amount, recipient !== 0 && deductTea]);
   const prepare = (sql: string, ...extra: (string | null)[]) => db.prepare(`${scoreEntry} ${sql}`)
-    .bind(roomId, actor, payer, recipient, amount, Number(deductTea), requestId, ...extra);
+    .bind(roomId, actor, payer, recipient, Math.round(amount * 100), Number(deductTea), requestId, ...extra);
   const statements = [];
   if (recipient === 0) {
     statements.push(prepare(

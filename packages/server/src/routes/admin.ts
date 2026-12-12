@@ -352,9 +352,9 @@ adminRoutes.get('/api/admin/rooms', async (c) => {
                   u.nickname as owner_nickname,
                   (SELECT COUNT(1) FROM room_users ru WHERE ru.room_id = r.id) as player_count,
                   EXISTS (SELECT 1 FROM transactions t WHERE t.room_id = r.id AND t.is_undone = 0) as has_valid_tx,
-                  (SELECT u2.nickname FROM room_users ru2 JOIN users u2 ON ru2.user_id = u2.id WHERE ru2.room_id = r.id AND ru2.score > 0 ORDER BY ru2.score DESC LIMIT 1) as max_winner_name,
+                  (SELECT u2.nickname FROM room_users ru2 JOIN users u2 ON ru2.user_id = u2.id WHERE ru2.room_id = r.id AND ru2.score > 0 ORDER BY ru2.score DESC, ru2.user_id ASC LIMIT 1) as max_winner_name,
                   (SELECT ROUND(ru2.score, 2) FROM room_users ru2 WHERE ru2.room_id = r.id AND ru2.score > 0 ORDER BY ru2.score DESC LIMIT 1) as max_winner_score,
-                  (SELECT u3.nickname FROM room_users ru3 JOIN users u3 ON ru3.user_id = u3.id WHERE ru3.room_id = r.id AND ru3.score < 0 ORDER BY ru3.score ASC LIMIT 1) as max_loser_name,
+                  (SELECT u3.nickname FROM room_users ru3 JOIN users u3 ON ru3.user_id = u3.id WHERE ru3.room_id = r.id AND ru3.score < 0 ORDER BY ru3.score ASC, ru3.user_id ASC LIMIT 1) as max_loser_name,
                   (SELECT ROUND(ru3.score, 2) FROM room_users ru3 WHERE ru3.room_id = r.id AND ru3.score < 0 ORDER BY ru3.score ASC LIMIT 1) as max_loser_score
            FROM rooms r
            LEFT JOIN users u ON r.owner_id = u.id
@@ -435,7 +435,7 @@ adminRoutes.get('/api/admin/room/detail', async (c) => {
       .bind(fullState.room.owner_id)
       .first<{ nickname: string }>();
 
-    const sortedPlayers = [...fullState.players].sort((a, b) => b.score - a.score);
+    const sortedPlayers = [...fullState.players].sort((a, b) => b.score - a.score || a.user_id - b.user_id);
 
     return jsonOk({
       room: {

@@ -31,6 +31,25 @@ function newScoreRequestId() {
   return [Date.now().toString(36), ...random].join('-');
 }
 
+function sharedPlayerName(player) {
+  const nickname = player.raw_nickname || player.nickname;
+  return player.remark ? `${nickname}（${player.remark}）` : nickname;
+}
+
+function rankPlayers(players) {
+  return [...players].sort((a, b) => b.score - a.score || a.user_id - b.user_id);
+}
+
+function buildSettleReport(players, teaTotal, recipientId) {
+  const sortedPlayers = rankPlayers(players);
+  return {
+    sortedPlayers,
+    mvpPlayer: sortedPlayers[0]?.score > 0 ? sortedPlayers[0] : null,
+    hasSettleRemarks: players.some(p => p.remark),
+    settleSchemes: calculateSettleSchemes(players, teaTotal, recipientId)
+  };
+}
+
 Page({
   data: {
     statusBarHeight: 20,
@@ -104,6 +123,7 @@ Page({
     // 结算数据
     sortedPlayers: [],
     mvpPlayer: null,
+    hasSettleRemarks: false,
     myUserId: 0,
     isRefreshing: false,
     hasViewedSettle: false,
@@ -310,13 +330,11 @@ Page({
     }
 
     if (this.data.showSettleReport || this.data.roomStatus === 1) {
-      const sorted = [...updatedPlayers].sort((a, b) => b.score - a.score);
-      nextData.sortedPlayers = sorted;
-      nextData.settleSchemes = calculateSettleSchemes(
-        sorted,
+      Object.assign(nextData, buildSettleReport(
+        updatedPlayers,
         this.data.roomInfo?.accumulated_tea_money || 0,
         this.data.selectedTeaRecipientId
-      );
+      ));
     }
 
     this.setData(nextData, () => {
@@ -466,8 +484,8 @@ Page({
     const isSettled = this.data.roomStatus === 1 || (this.data.roomInfo && this.data.roomInfo.status === 1);
 
     if (isSettled) {
-      const sorted = [...this.data.players].sort((a, b) => b.score - a.score);
-      const mvpName = sorted[0] && sorted[0].score > 0 ? sorted[0].nickname : '';
+      const winner = rankPlayers(this.data.players)[0];
+      const mvpName = winner?.score > 0 ? sharedPlayerName(winner) : '';
       const title = mvpName
         ? `🏆 房间 [${this.data.roomCode}] 结算：大赢家是【${mvpName}】！快来核对账单吧！`
         : `📊 房间 [${this.data.roomCode}] 对账单已出炉，快来核对明细！`;
@@ -589,6 +607,7 @@ Page({
     const scoreUserChanged = this.data.myUserId !== myId;
     this.setData(nextData, () => {
       if (scoreUserChanged) this._refreshPendingScore();
+      if (this.data.showScoreModal) this.updateScorePreview(this.data.inputScore, this.data.deductTeaChecked);
       this.drawTrendChart();
     });
     if (scopeChanged || !this._billPageTarget) this._billPageTarget = 1;
@@ -849,26 +868,8 @@ Page({
   },
 
   showSettleReportPage: function (players) {
-    const sorted = [...(players || [])].sort((a, b) => b.score - a.score);
-    const mvp = sorted[0] && sorted[0].score > 0 ? sorted[0] : null;
-    const settleSchemes = calculateSettleSchemes(
-      players,
-      this.data.roomInfo.accumulated_tea_money,
-      this.data.selectedTeaRecipientId
-    );
-
     this.setData({
-      sortedPlayers: sorted.map((p) => ({
-        ...p,
-        score: sanitizeScore(p.score)
-      })),
-      mvpPlayer: mvp
-        ? {
-            ...mvp,
-            score: sanitizeScore(mvp.score)
-          }
-        : null,
-      settleSchemes,
+      ...buildSettleReport(players, this.data.roomInfo.accumulated_tea_money, this.data.selectedTeaRecipientId),
       showSettleReport: true
     });
   },
@@ -1639,23 +1640,16 @@ Page({
       this.setData({ previewTeaDeducted: 0, previewActualReceive: 0 });
       return;
     }
-    const amount = sanitizeScore(scoreInput);
+    // 与服务端相同，分值按 0.01 分计算，比例按 0.01% 计算。
     const room = this.data.roomInfo || {};
-    if (amount <= 0 || !deductTea || !(room.tea_money_per_tx > 0)) {
-      this.setData({ previewTeaDeducted: 0, previewActualReceive: amount > 0 ? amount : 0 });
-      return;
-    }
-    const remainingTea = sanitizeScore((room.total_tea_money || 0) - (room.accumulated_tea_money || 0));
-    if (remainingTea <= 0) {
-      this.setData({ previewTeaDeducted: 0, previewActualReceive: amount });
-      return;
-    }
-    const rawTea = room.tea_mode === 1 ? amount * (room.tea_money_per_tx / 100) : room.tea_money_per_tx;
-    const teaDeducted = sanitizeScore(Math.min(rawTea, remainingTea, amount));
-    const actualReceive = sanitizeScore(amount - teaDeducted);
+    const amountCents = Math.max(0, Math.round(sanitizeScore(scoreInput) * 100));
+    const remainingCents = Math.round((room.total_tea_money || 0) * 100) - Math.round((room.accumulated_tea_money || 0) * 100);
+    const rule = deductTea ? Math.round((room.tea_money_per_tx || 0) * 100) : 0;
+    const requestedCents = room.tea_mode === 1 ? Math.round(amountCents * rule / 10000) : rule;
+    const teaCents = Math.max(0, Math.min(requestedCents, remainingCents, amountCents));
     this.setData({
-      previewTeaDeducted: teaDeducted,
-      previewActualReceive: actualReceive
+      previewTeaDeducted: teaCents / 100,
+      previewActualReceive: (amountCents - teaCents) / 100
     });
   },
 
@@ -2125,35 +2119,38 @@ Page({
 
   // 一键复制文本格式对账单，方便直接粘贴发微信群
   copySettleBillText: function () {
+    // 在匹配结算路径前按玩家生成分享名，避免同名或相同备注导致串人。
+    const players = this.data.players.map(p => ({ ...p, nickname: sharedPlayerName(p) }));
+    const teaTotal = sanitizeScore(this.data.roomInfo?.accumulated_tea_money);
+    const { sortedPlayers, mvpPlayer, settleSchemes } = buildSettleReport(players, teaTotal, this.data.selectedTeaRecipientId);
     const lines = [`📊 房间 [${this.data.roomCode}] 结算对账单`];
     if (this.data.matchDurationText || this.data.validTxCount > 0) {
       lines.push(`⏱ 耗时：${this.data.matchDurationText || '不到1分钟'} · 有效记分：${this.data.validTxCount} 笔`);
     }
-    if (this.data.mvpPlayer) {
-      lines.push(`🏆 大赢家：${this.data.mvpPlayer.nickname} (+${this.data.mvpPlayer.score} 分)`);
+    if (mvpPlayer) {
+      lines.push(`🏆 大赢家：${mvpPlayer.nickname} (+${mvpPlayer.score} 分)`);
     }
     lines.push('');
     lines.push('【战绩排行】');
-    (this.data.sortedPlayers || []).forEach((p, idx) => {
+    sortedPlayers.forEach((p, idx) => {
       const sign = p.score > 0 ? '+' : '';
       lines.push(`${idx + 1}. ${p.nickname}：${sign}${p.score} 分`);
     });
 
-    const teaTotal = sanitizeScore(this.data.roomInfo?.accumulated_tea_money);
     if (teaTotal > 0) {
       let teaLine = `🍵 本局茶水：${teaTotal} 分`;
       if (this.data.selectedTeaRecipientId !== null && this.data.selectedTeaRecipientId !== undefined) {
-        const recipient = (this.data.players || []).find((p) => p.user_id === this.data.selectedTeaRecipientId);
+        const recipient = players.find((p) => p.user_id === this.data.selectedTeaRecipientId);
         if (recipient) teaLine += `（由 ${recipient.nickname} 代收）`;
       }
       lines.push('');
       lines.push(teaLine);
     }
 
-    if (this.data.settleSchemes && this.data.settleSchemes.length > 0) {
+    if (settleSchemes.length > 0) {
       lines.push('');
       lines.push('【极简转账方案】');
-      this.data.settleSchemes.forEach((s) => {
+      settleSchemes.forEach((s) => {
         lines.push(`${s.from} ➔ ${s.to}：${s.amount} 分`);
       });
     }

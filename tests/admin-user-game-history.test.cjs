@@ -81,3 +81,20 @@ test('清空遗留积分和流水会一起提交，重复清空安全，保留�
   assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM transactions').first()).n, 2);
   assert.equal((await db.prepare('SELECT score FROM room_users WHERE room_id = 90 AND user_id = 1').first()).score, 2);
 });
+
+test('后台房间列表与详情同分时按用户 ID 排名，与进房顺序无关', async () => {
+  await db.batch([
+    db.prepare("INSERT INTO rooms(id, room_code, owner_id, status) VALUES (21, 'TIE123', 1, 1)"),
+    db.prepare(`INSERT INTO room_users(room_id, user_id, score, joined_at) VALUES
+      (21, 4, 10, '2026-01-01'), (21, 3, 10, '2026-01-02'),
+      (21, 2, -10, '2026-01-03'), (21, 1, -10, '2026-01-04')`),
+    db.prepare('INSERT INTO transactions(room_id, from_user_id, to_user_id, amount) VALUES (21, 1, 3, 10), (21, 2, 4, 10)')
+  ]);
+  const headers = { authorization: 'Bearer ' + adminToken };
+  const list = await mf.dispatchFetch('http://local.test/api/admin/rooms?room_code=TIE123', { headers });
+  const [row] = (await list.json()).data.list;
+  assert.equal(row.max_winner_name, '付分人');
+  assert.equal(row.max_loser_name, '房主');
+  const detail = await mf.dispatchFetch('http://local.test/api/admin/room/detail?room_id=21', { headers });
+  assert.deepEqual((await detail.json()).data.players.map(p => p.user_id), [3, 4, 1, 2]);
+});
